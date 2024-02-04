@@ -363,6 +363,7 @@ static struct platform_driver video_cc_sm8150_driver = {
 	.driver		= {
 		.name	= "video_cc-sm8150",
 		.of_match_table = video_cc_sm8150_match_table,
+		.probe_type = PROBE_FORCE_SYNCHRONOUS,
 		.sync_state = video_cc_sm8150_sync_state,
 	},
 };

@@ -11150,6 +11150,11 @@ L:	linux-input@vger.kernel.org
 S:	Maintained
 F:	Documentation/devicetree/bindings/input/goodix,gf9508.yaml
 F:	drivers/input/misc/goodix-gf9508.c
+GOODIX GT9886 TOUCHSCREEN DRIVER
+M:	GengWei1997 <gw19970326@gmail.com>
+L:	linux-input@vger.kernel.org
+S:	Maintained
+F:	Documentation/devicetree/bindings/input/touchscreen/goodix,gt9886.yaml
 
 GOODIX TOUCHSCREEN
 M:	Hans de Goede <hansg@kernel.org>

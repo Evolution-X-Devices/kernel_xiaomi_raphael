@@ -11155,6 +11155,7 @@ M:	GengWei1997 <gw19970326@gmail.com>
 L:	linux-input@vger.kernel.org
 S:	Maintained
 F:	Documentation/devicetree/bindings/input/touchscreen/goodix,gt9886.yaml
+F:	drivers/input/touchscreen/goodix_gtx8/
 
 GOODIX TOUCHSCREEN
 M:	Hans de Goede <hansg@kernel.org>

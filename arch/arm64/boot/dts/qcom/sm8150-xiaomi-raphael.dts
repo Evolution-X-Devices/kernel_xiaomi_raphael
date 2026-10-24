@@ -502,8 +502,16 @@
 	linux,code = <KEY_VOLUMEDOWN>;
 };
 
+/*
+ * SE12 is the plain debug UART (serial0/stdout-path above); keep it as
+ * a fallback console on the debug header.
+ */
 &uart2 {
+	compatible = "qcom,geni-uart";
 	status = "okay";
+
+	pinctrl-names = "default";
+	pinctrl-0 = <&qup_uart12_default>;
 };
 
 /*
@@ -512,6 +520,17 @@
  */
 &tlmm {
 	gpio-reserved-ranges = <0 4>, <126 4>;
+
+	/*
+	 * QUPv3 SE12 in 2-wire UART mode: the debug UART on the debug
+	 * header (gpio85/86), muxed to "qup12" at 2 mA like the vendor tree.
+	 */
+	qup_uart12_default: qup-uart12-default-state {
+		pins = "gpio85", "gpio86";
+		function = "qup12";
+		drive-strength = <2>;
+		bias-disable;
+	};
 
 	/*
 	 * Touch IRQ and reset.  The vendor tree drives both at 16 mA with a

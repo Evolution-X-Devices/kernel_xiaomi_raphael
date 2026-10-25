@@ -22796,6 +22796,7 @@ M:	GengWei1997 <gw19970326@gmail.com>
 L:	linux-arm-msm@vger.kernel.org
 S:	Maintained
 F:	Documentation/devicetree/bindings/power/supply/qcom,smb1390.yaml
+F:	drivers/power/supply/qcom_smb1390.c
 
 QUALCOMM PPE DRIVER
 M:	Luo Jie <jie.luo@oss.qualcomm.com>

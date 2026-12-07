@@ -888,6 +888,14 @@ int dsi_panel_set_fod_hbm(struct dsi_panel *panel, bool status)
 {
 	int rc = 0;
 
+	/*
+	 * User HBM (the hbm sysfs node) and fingerprint HBM share these panel
+	 * commands. Leaving fingerprint mode must not switch off HBM the user
+	 * turned on, or the panel drops out of HBM while hbm still reads 1.
+	 */
+	if (!status && panel->hbm_mode)
+		return 0;
+
 	if (status) {
 		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_DISP_HBM_FOD_ON);
 		if (rc)
@@ -5513,6 +5521,14 @@ int dsi_panel_apply_hbm_mode(struct dsi_panel *panel)
                 type = type_map[panel->hbm_mode];
         else
                 type = type_map[0];
+
+        /*
+         * Fingerprint HBM is active: turning user HBM off now would dim the
+         * sensor area mid-scan. Leaving fingerprint mode switches it off,
+         * since hbm_mode is 0 by then.
+         */
+        if (type == DSI_CMD_SET_DISP_HBM_FOD_OFF && panel->fod_ui)
+                return 0;
 
         mutex_lock(&panel->panel_lock);
         rc = dsi_panel_tx_cmd_set(panel, type);

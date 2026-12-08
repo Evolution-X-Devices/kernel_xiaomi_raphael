@@ -24,6 +24,17 @@ config KSU_DISABLE_MANAGER
 	  Disable manager APK detection and manager-specific handling.
 	  Root will be used in place of manager-only functionality.
 
+config KSU_MULTI_MANAGER
+	bool "Accept the managers of other KernelSU forks"
+	depends on KSU && !KSU_DISABLE_MANAGER
+	default y
+	help
+	  Besides the KernelSU-Next manager, accept the managers of official
+	  KernelSU, BakaSU (formerly ReSukiSU) and SukiSU Nova / Ultra by their
+	  signing certificates. They talk to the KernelSU-Next driver, so
+	  root management works, while features that need their own kernel
+	  code (KPM, their dynamic manager, extensions) do not.
+
 config KSU_DISABLE_POLICY
 	bool "Disable KernelSU policy profiles"
 	depends on KSU

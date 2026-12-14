@@ -378,14 +378,19 @@ static const struct {
 #endif
 };
 
-bool is_manager_apk(char *path)
+int ksu_manager_apk_rank(char *path)
 {
 	int i;
 
 	for (i = 0; i < ARRAY_SIZE(manager_sign_keys); i++) {
 		if (check_v2_signature(path, manager_sign_keys[i].size,
 				       manager_sign_keys[i].sha256))
-			return true;
+			return i ? KSU_MANAGER_RANK_FORK : KSU_MANAGER_RANK_NEXT;
 	}
-	return false;
+	return KSU_MANAGER_RANK_NONE;
+}
+
+bool is_manager_apk(char *path)
+{
+	return ksu_manager_apk_rank(path) != KSU_MANAGER_RANK_NONE;
 }

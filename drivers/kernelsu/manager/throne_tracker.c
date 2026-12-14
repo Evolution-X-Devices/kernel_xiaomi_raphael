@@ -20,6 +20,11 @@ static DEFINE_MUTEX(throne_tracker_mutex);
 
 uid_t ksu_manager_appid = KSU_INVALID_APPID;
 
+#ifdef CONFIG_KSU_MULTI_MANAGER
+// The crowned manager is another fork's: keep looking for KernelSU-Next's
+static bool crowned_fork_manager;
+#endif
+
 #define DATA_PATH_LEN 384 // 384 is enough for /data/app/<package>/base.apk
 
 static char cached_manager_apk_path[DATA_PATH_LEN];
@@ -33,7 +38,7 @@ struct uid_data {
 	char package[KSU_MAX_PACKAGE_NAME];
 };
 
-static void crown_manager(const char *apk, struct list_head *uid_data)
+static void crown_manager(const char *apk, int rank, struct list_head *uid_data)
 {
 	struct list_head *list = (struct list_head *)uid_data;
 	struct uid_data *np;
@@ -61,9 +66,13 @@ static void crown_manager(const char *apk, struct list_head *uid_data)
 
 	list_for_each_entry (np, list, list) {
 		if (strncmp(np->package, target_pkg, KSU_MAX_PACKAGE_NAME) == 0) {
-			pr_info("Crowning manager: %s(uid=%d)\n", target_pkg, np->uid);
+			pr_info("Crowning manager: %s(uid=%d, rank=%d)\n", target_pkg, np->uid, rank);
 			strscpy(manager_pkg, target_pkg, sizeof(manager_pkg));
 			ksu_set_manager_appid(np->uid);
+			strscpy(cached_manager_apk_path, apk, sizeof(cached_manager_apk_path));
+#ifdef CONFIG_KSU_MULTI_MANAGER
+			crowned_fork_manager = rank != KSU_MANAGER_RANK_NEXT;
+#endif
 			break;
 		}
 	}
@@ -159,7 +168,6 @@ FILLDIR_RETURN_TYPE my_actor(struct dir_context *ctx, const char *name,
 		if ((namelen == 8) && (strncmp(name, "base.apk", namelen) == 0)) {
 			if (maybe_manager_apk_dir(my_ctx->parent_dir)) {
 				snprintf((char *)my_ctx->private_data, DATA_PATH_LEN, "%s/%.*s", my_ctx->parent_dir, namelen, name);
-				strcpy(cached_manager_apk_path, (char *)my_ctx->private_data);
 			}
 			return FILLDIR_ACTOR_STOP;
 		}
@@ -189,6 +197,12 @@ void search_manager(const char *path, int depth, struct list_head *uid_data)
 
 	char candidate_path[DATA_PATH_LEN];
 	candidate_path[0] = 0;
+
+	// best other-fork manager seen so far, crowned only if KernelSU-Next's is absent;
+	// static to keep it off the stack, throne_tracker_mutex serialises us
+	static char best_path[DATA_PATH_LEN];
+	int best_rank = KSU_MANAGER_RANK_NONE;
+	best_path[0] = 0;
 
 	for (i = depth; i >= 0; i--) {
 		struct data_path *pos, *n;
@@ -236,14 +250,25 @@ void search_manager(const char *path, int depth, struct list_head *uid_data)
 			if (!candidate_path[0])
 				goto skip_iterate;
 
-			bool is_manager = is_manager_apk(candidate_path);
-			pr_info("Found manager base.apk at path: %s, is_manager: %d\n", candidate_path, is_manager);
+			int rank = ksu_manager_apk_rank(candidate_path);
+			pr_info("Found manager base.apk at path: %s, rank: %d\n", candidate_path, rank);
 
-			if (unlikely(!is_manager))
+			// Only crown if verification passes
+			if (unlikely(rank == KSU_MANAGER_RANK_NONE))
 				goto skip_iterate;
 
+			// Another fork's manager: remember it, but KernelSU-Next's wins
+			if (rank != KSU_MANAGER_RANK_NEXT) {
+				if (rank > best_rank) {
+					best_rank = rank;
+					strscpy(best_path, candidate_path, sizeof(best_path));
+				}
+				goto skip_iterate;
+			}
+
+			// KernelSU-Next manager found, halt outer loop
 			stop = 1;
-			crown_manager(candidate_path, uid_data);
+			crown_manager(candidate_path, rank, uid_data);
 
 		skip_iterate:
 			list_del(&pos->list);
@@ -251,6 +276,9 @@ void search_manager(const char *path, int depth, struct list_head *uid_data)
 				kfree(pos);
 		}
 	}
+
+	if (!stop && best_rank != KSU_MANAGER_RANK_NONE)
+		crown_manager(best_path, best_rank, uid_data);
 
 	// Remove stale cached APK entries
 	list_for_each_entry_safe (pos, n, &apk_path_hash_list, list) {
@@ -364,6 +392,9 @@ void track_throne(bool prune_only)
 
 	if (manager_package_uid == KSU_INVALID_APPID) {
 		cached_manager_apk_path[0] = 0;
+#ifdef CONFIG_KSU_MULTI_MANAGER
+		crowned_fork_manager = false;
+#endif
 		if (ksu_is_manager_appid_valid()) {
 			pr_info("manager is uninstalled, invalidate it!\n");
 			ksu_invalidate_manager_uid();
@@ -382,6 +413,13 @@ void track_throne(bool prune_only)
 			cached_manager_apk_path[0] = 0;
 			ksu_invalidate_manager_uid();
 			need_rescan = true;
+#ifdef CONFIG_KSU_MULTI_MANAGER
+		} else if (crowned_fork_manager) {
+			// another fork's manager is crowned, KernelSU-Next's may have been installed
+			pr_info("fork manager crowned, search for KernelSU-Next manager\n");
+			cached_manager_apk_path[0] = 0;
+			need_rescan = true;
+#endif
 		} else {
 			// uid unchanged, skip
 			pr_info("manager uid unchanged, skip search!\n");

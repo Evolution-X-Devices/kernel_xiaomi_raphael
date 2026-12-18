@@ -89,7 +89,7 @@ static void wcd_mbhc_report_switch(struct wcd_mbhc *mbhc, unsigned int code, boo
 	struct input_dev *input;
 	struct snd_jack *jack;
 
-	if (!of_machine_is_compatible("oneplus,guacamole") || !mbhc->jack || !mbhc->jack->jack)
+	if (!sm8150_android_machine() || !mbhc->jack || !mbhc->jack->jack)
 		return;
 	jack = mbhc->jack->jack;
 	guard(mutex)(&jack->input_dev_lock);

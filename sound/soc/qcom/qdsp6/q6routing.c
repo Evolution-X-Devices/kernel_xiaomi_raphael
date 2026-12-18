@@ -2717,7 +2717,8 @@ static int msm_routing_probe(struct snd_soc_component *c)
 					      ARRAY_SIZE(guacamole_hostless_routes));
 		if (ret)
 			return ret;
-		if (IS_ENABLED(CONFIG_SND_SOC_QDSP6_ELLIPTIC)) {
+		if (IS_ENABLED(CONFIG_SND_SOC_QDSP6_ELLIPTIC) &&
+		    oneplus_sm8150_machine()) {
 			ret = snd_soc_dapm_add_routes(snd_soc_component_to_dapm(c),
 						      &elliptic_rx_route, 1);
 			if (ret)
@@ -2727,7 +2728,7 @@ static int msm_routing_probe(struct snd_soc_component *c)
 				return ret;
 		}
 	}
-	if (oneplus_sm8150_machine())
+	if (sm8150_android_machine())
 		return snd_soc_add_component_controls(c, &q6routing_instance_id_control, 1);
 
 	return 0;
@@ -2777,7 +2778,7 @@ static int q6pcm_routing_probe(struct platform_device *pdev)
 	mutex_init(&routing_data->mixer_lock);
 	dev_set_drvdata(dev, routing_data);
 
-	if (oneplus_sm8150_machine())
+	if (sm8150_android_machine())
 		return devm_snd_soc_register_component(dev, &msm_soc_routing_component,
 						      q6routing_hostless_dais,
 						      ARRAY_SIZE(q6routing_hostless_dais));

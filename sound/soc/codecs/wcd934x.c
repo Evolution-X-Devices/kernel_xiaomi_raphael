@@ -3662,7 +3662,7 @@ static int wcd934x_mbhc_init(struct snd_soc_component *component)
 				       ARRAY_SIZE(impedance_detect_controls));
 	snd_soc_add_component_controls(component, hph_type_detect_controls,
 				       ARRAY_SIZE(hph_type_detect_controls));
-	if (oneplus_sm8150_machine())
+	if (sm8150_android_machine())
 		return snd_soc_add_component_controls(component,
 						      &wcd934x_guacamole_headset_control, 1);
 
@@ -3732,7 +3732,7 @@ static int wcd934x_comp_probe(struct snd_soc_component *component)
 	snd_soc_component_init_regmap(component, wcd->regmap);
 	wcd->component = component;
 	if (IS_ENABLED(CONFIG_SND_DYNAMIC_MINORS) &&
-	    oneplus_sm8150_machine()) {
+	    sm8150_android_machine()) {
 		wcd->mad = wcd934x_mad_new(component->card->snd_card);
 		if (IS_ERR(wcd->mad))
 			return PTR_ERR(wcd->mad);
@@ -3766,7 +3766,7 @@ static int wcd934x_comp_probe(struct snd_soc_component *component)
 				     "Failed to initialize microphone clocks or bias\n");
 	}
 
-	if (oneplus_sm8150_machine())
+	if (sm8150_android_machine())
 		for (i = 0; i < ARRAY_SIZE(wake_pins); i++)
 			snd_soc_dapm_ignore_suspend(dapm, wake_pins[i]);
 
@@ -4965,7 +4965,7 @@ static const struct snd_kcontrol_new wcd934x_guacamole_controls[] = {
 
 static int wcd934x_add_board_controls(struct snd_soc_component *component)
 {
-	if (oneplus_sm8150_machine())
+	if (sm8150_android_machine())
 		return snd_soc_add_component_controls(component,
 						      wcd934x_guacamole_controls,
 						      ARRAY_SIZE(wcd934x_guacamole_controls));
@@ -7134,7 +7134,7 @@ static int wcd934x_ssr_notify(struct notifier_block *nb, unsigned long action,
 		regcache_cache_bypass(wcd->regmap, true);
 		regmap_update_bits(wcd->regmap, WCD934X_CODEC_RPM_CLK_MCLK_CFG,
 				   WCD934X_CODEC_RPM_CLK_MCLK_CFG_MCLK_MASK, val);
-		if (oneplus_sm8150_machine())
+		if (sm8150_android_machine())
 			regmap_set_bits(wcd->regmap, WCD934X_CODEC_RPM_CLK_MCLK_CFG,
 					BIT(2));
 		wcd934x_hw_init(wcd);
@@ -7232,7 +7232,7 @@ static int wcd934x_codec_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	if (oneplus_sm8150_machine()) {
+	if (sm8150_android_machine()) {
 		/* The OnePlus 9.6 MHz clock setup uses the Tavil 0x05 preset. */
 		ret = regmap_set_bits(wcd->regmap, WCD934X_CODEC_RPM_CLK_MCLK_CFG, BIT(2));
 		if (ret)

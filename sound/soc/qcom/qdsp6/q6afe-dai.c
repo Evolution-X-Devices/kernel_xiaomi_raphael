@@ -55,7 +55,7 @@ struct q6afe_dai_data {
 static bool q6afe_is_guacamole_bt(const struct snd_soc_dai *dai)
 {
 	return (dai->id == SLIMBUS_7_RX || dai->id == SLIMBUS_7_TX) &&
-	       oneplus_sm8150_machine();
+	       sm8150_android_machine();
 }
 
 static int q6afe_a2dp_encoder_size(enum q6afe_a2dp_format format)
@@ -421,7 +421,7 @@ static int q6i2s_hw_params(struct snd_pcm_substream *substream,
 	i2s->sd_line_mask = dai_data->priv[dai->id].sd_line_mask;
 	/* The Guacamole hostless PCM has a 16-bit userspace interface. */
 	if (dai->id == QUATERNARY_MI2S_TX && !rtd->dai_link->no_pcm &&
-	    oneplus_sm8150_machine())
+	    sm8150_android_machine())
 		i2s->bit_width = 24;
 
 	return 0;
@@ -734,7 +734,8 @@ static int q6afe_dai_prepare(struct snd_pcm_substream *substream,
 	struct q6afe_dai_data *dai_data = dev_get_drvdata(dai->dev);
 	struct q6afe_calibration_result calibration = {};
 	struct q6afe_port *port = dai_data->port[dai->id];
-	u32 receiver_mohms, speaker_mohms;
+	u32 receiver_mohms = 0, speaker_mohms = 0;
+	bool lenient = false;
 	int rc;
 
 	if (q6afe_is_guacamole_bt(dai))
@@ -792,16 +793,20 @@ static int q6afe_dai_prepare(struct snd_pcm_substream *substream,
 	}
 
 	if (IS_ENABLED(CONFIG_SND_SOC_QDSP6_ANDROID_CAL) &&
-	    oneplus_sm8150_machine() &&
+	    sm8150_android_machine() &&
 	    (dai->id == QUATERNARY_MI2S_RX || dai->id == QUATERNARY_MI2S_TX)) {
 		struct snd_soc_pcm_runtime *be = snd_soc_substream_to_rtd(substream);
 		u32 rate = dai_data->port_config[dai->id].i2s_cfg.sample_rate;
 		u32 expected_topology = 0;
 		int acdb_id;
 
+		/* Like on 4.14, play without calibration the HAL has not sent. */
+		lenient = !oneplus_sm8150_machine();
+
 		if (dai->id == QUATERNARY_MI2S_TX) {
 			acdb_id = GUACAMOLE_VI_ACDB_ID;
-			expected_topology = Q6AFE_TOPOLOGY_NXP_FEEDBACK;
+			if (!lenient)
+				expected_topology = Q6AFE_TOPOLOGY_NXP_FEEDBACK;
 		} else if (q6voice_is_backend(be, substream->stream)) {
 			acdb_id = q6voice_get_acdb_id(false);
 		} else {
@@ -810,20 +815,32 @@ static int q6afe_dai_prepare(struct snd_pcm_substream *substream,
 			    q6elliptic_rx_only(be))
 				acdb_id = Q6AFE_GUACAMOLE_RECEIVER_ACDB_ID;
 		}
-		if (acdb_id < 0)
-			return acdb_id;
-		rc = q6afe_apply_port_calibration(port, acdb_id, rate, expected_topology, &calibration);
-		if (rc)
+		rc = acdb_id < 0 ? acdb_id :
+		     q6afe_apply_port_calibration(port, acdb_id, rate, expected_topology,
+						  &calibration);
+		if (rc == -ENODATA && lenient) {
+			dev_dbg(dai->dev, "no AFE calibration for port %d\n", dai->id);
+			calibration.topology = 0;
+		} else if (rc) {
 			return rc;
+		}
 		if (calibration.topology == Q6AFE_TOPOLOGY_NXP_SPEAKER) {
-			rc = nvmem_cell_read_variable_le_u32(be->card->dev, "receiver-re25",
-							     &receiver_mohms);
-			if (rc)
-				return rc;
 			rc = nvmem_cell_read_variable_le_u32(be->card->dev, "speaker-re25",
 							     &speaker_mohms);
-			if (rc)
+			/* A single amplifier stands in for both channels. */
+			if (lenient)
+				receiver_mohms = speaker_mohms;
+			else if (!rc)
+				rc = nvmem_cell_read_variable_le_u32(be->card->dev,
+								     "receiver-re25",
+								     &receiver_mohms);
+			if (rc && !lenient)
 				return rc;
+			if (rc) {
+				dev_warn_ratelimited(dai->dev,
+						     "no speaker resistance: %d\n", rc);
+				calibration.topology = 0;
+			}
 		}
 	}
 	if (IS_ENABLED(CONFIG_SND_SOC_QDSP6_ANDROID_CAL) &&
@@ -854,7 +871,10 @@ static int q6afe_dai_prepare(struct snd_pcm_substream *substream,
 	if (calibration.topology == Q6AFE_TOPOLOGY_NXP_SPEAKER) {
 		rc = q6afe_set_nxp_speaker_re25(port, calibration.instance_id_supported,
 						receiver_mohms, speaker_mohms);
-		if (rc) {
+		if (rc && lenient) {
+			dev_warn_ratelimited(dai->dev,
+					     "failed to set the speaker resistance: %d\n", rc);
+		} else if (rc) {
 			int stop = q6afe_port_stop(port);
 
 			if (stop)
@@ -1706,7 +1726,7 @@ static int q6afe_dai_dev_probe(struct platform_device *pdev)
 	if (IS_ERR(dais))
 		return PTR_ERR(dais);
 
-	if (oneplus_sm8150_machine()) {
+	if (sm8150_android_machine()) {
 		int num_record = ARRAY_SIZE(q6afe_record_dais);
 
 		dais = devm_krealloc(dev, dais, array_size(num_dais + num_record, sizeof(*dais)),

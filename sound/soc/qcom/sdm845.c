@@ -1411,7 +1411,7 @@ static int sdm845_dai_init(struct snd_soc_pcm_runtime *rtd)
 		}
 	}
 
-	if (!pdata->jack_setup && of_machine_is_compatible("oneplus,guacamole")) {
+	if (!pdata->jack_setup && sdm845_is_guacamole_card(card)) {
 		rval = guacamole_setup_jacks(card, pdata);
 		if (rval)
 			return rval;

@@ -1322,7 +1322,7 @@ int q6asm_open_write(struct audio_client *ac, u32 stream_id,
 	pkt.open.sink_endpointype = ASM_END_POINT_DEVICE_MATRIX;
 	pkt.open.bits_per_sample = bits_per_sample;
 	pkt.open.postprocopo_id = ASM_NULL_POPP_TOPOLOGY;
-	if (format != FORMAT_LINEAR_PCM && oneplus_sm8150_machine())
+	if (format != FORMAT_LINEAR_PCM && sm8150_android_machine())
 		pkt.open.postprocopo_id = ASM_DEFAULT_POPP_TOPOLOGY;
 
 	switch (format) {

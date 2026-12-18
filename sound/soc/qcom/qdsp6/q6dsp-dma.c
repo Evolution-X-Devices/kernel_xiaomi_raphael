@@ -352,7 +352,7 @@ static int q6dsp_dma_probe(struct platform_device *pdev)
 	dev_set_drvdata(dev, owner);
 	q6dsp_dma_owner = owner;
 	if (IS_ENABLED(CONFIG_SND_SOC_QDSP6_ANDROID_CAL) &&
-	    oneplus_sm8150_machine()) {
+	    sm8150_android_machine()) {
 		owner->calibration = platform_device_register_data(dev, "q6android-cal",
 							 PLATFORM_DEVID_NONE, NULL, 0);
 		if (IS_ERR(owner->calibration)) {

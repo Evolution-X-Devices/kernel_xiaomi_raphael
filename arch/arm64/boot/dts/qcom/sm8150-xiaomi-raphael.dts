@@ -16,6 +16,7 @@
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
+#include <dt-bindings/usb/pd.h>
 
 /* Keep the device paths the Android userspace expects under /soc. */
 #define SM8150_ANDROID_SOC_PATH
@@ -950,8 +951,8 @@
 };
 
 /*
- * Type-C.  Power delivery stays off: the charger does not know about PD
- * contracts, and the fast charging that it does needs QC over D+/D-.
+ * Type-C.  The charger takes up to 9 V and 2.8 A, as in the 4.14 tree.  For
+ * sources without PD it still does QC over D+/D-.
  */
 &pm8150b_typec {
 	vdd-pdphy-supply = <&vdd_pdphy>;
@@ -963,9 +964,15 @@
 		power-role = "dual";
 		data-role = "dual";
 		try-power-role = "sink";
-		pd-disable;
-		typec-power-opmode = "default";
 		vbus-supply = <&pm8150b_vbus>;
+
+		source-pdos = <PDO_FIXED(5000, 1000, PDO_FIXED_DUAL_ROLE |
+					 PDO_FIXED_USB_COMM |
+					 PDO_FIXED_DATA_SWAP)>;
+		sink-pdos = <PDO_FIXED(5000, 2800, PDO_FIXED_DUAL_ROLE |
+				       PDO_FIXED_USB_COMM | PDO_FIXED_DATA_SWAP)>,
+			    <PDO_FIXED(9000, 2800, 0)>;
+		op-sink-microwatt = <10000000>;
 
 		ports {
 			#address-cells = <1>;
@@ -1279,6 +1286,7 @@
 	status = "okay";
 
 	monitored-battery = <&battery>;
+	qcom,typec-port = <&pm8150b_typec>;
 
 	/*
 	 * The SMB1390 charge pump on SE4 takes the charge path over from

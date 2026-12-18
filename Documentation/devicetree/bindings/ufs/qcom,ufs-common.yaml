@@ -61,6 +61,12 @@ properties:
     description:
       GPIO connected to the RESET pin of the UFS memory device.
 
+  qcom,ice-tz-wrapped-keys:
+    type: boolean
+    description:
+      The TrustZone firmware accepts hardware-wrapped keys for the inline
+      crypto engine without a hardware key manager. Keymaster wraps them.
+
   qcom,no-runtime-pm:
     type: boolean
     description: |

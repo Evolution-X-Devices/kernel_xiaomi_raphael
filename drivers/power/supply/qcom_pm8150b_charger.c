@@ -189,10 +189,15 @@
  * Battery temperature lives in gauge SRAM word 328 and the battery current
  * in word 320; both are mapped into DMA window 4.  Two bytes per word.
  */
-#define GEN4_FG_DMA4_BASE		0x4800
+#define GEN4_FG_DMA2_BASE		0x4600	/* words 170 to 274 */
+#define GEN4_FG_DMA4_BASE		0x4800	/* words 300 to 405 */
+#define GEN4_FG_DMA5_BASE		0x4900	/* words 406 to 486 */
 #define SRAM_ADDR_OFFSET		0x20
 #define BATT_TEMP_WORD			328
 #define BATT_CURRENT_WORD		320
+#define NOM_CAP_WORD			271	/* profile capacity in mAh */
+#define CC_SOC_WORD			466	/* charge moved, two words */
+#define CC_SOC_FULL			GENMASK(29, 0)
 
 /*
  * The gauge stores the battery current as a signed 16-bit word whose scale
@@ -485,6 +490,11 @@ struct pm8150b_chg {
 	bool			cycle_started[CYCLE_BUCKETS];
 	int			cycle_last;	/* bucket counted last */
 
+	/* A charge that measures the capacity, see chg_learn_capacity(). */
+	bool			learning;
+	int			learn_cc;	/* charge count at the start */
+	unsigned int		learn_uah;	/* charge in the cell then */
+
 	/* Requested IRQs, held for the unload sequence, see chg_remove(). */
 	int			*irqs;
 
@@ -645,16 +655,26 @@ static int fg_get_soc(struct pm8150b_chg *chg, int *soc)
 }
 
 /*
- * Read one word of gauge SRAM.  The SRAM is shared with the gauge's own
+ * Read words of gauge SRAM at once.  The SRAM is shared with the gauge's own
  * algorithm, so access has to be arbitrated: request the memory bus, wait
  * for the grant, read the DMA window, then release.  Word 328 lives in
  * DMA window 4, two bytes per word.
  */
-static int fg_sram_read_word(struct pm8150b_chg *chg, unsigned int word,
-			     unsigned int *val)
+static int fg_sram_read(struct pm8150b_chg *chg, unsigned int word,
+			u8 *buf, int len)
 {
-	unsigned int addr, lo, hi, stat;
+	unsigned int addr, stat;
 	int i, rc;
+
+	if (word >= 406)
+		addr = GEN4_FG_DMA5_BASE + (word - 406) * 2;
+	else if (word >= 300)
+		addr = GEN4_FG_DMA4_BASE + (word - 300) * 2;
+	else if (word >= 170 && word < 275)
+		addr = GEN4_FG_DMA2_BASE + (word - 170) * 2;
+	else
+		return -EINVAL;
+	addr += SRAM_ADDR_OFFSET;
 
 	/*
 	 * The gauge algorithm owns the memory bus and only grants access
@@ -707,21 +727,30 @@ static int fg_sram_read_word(struct pm8150b_chg *chg, unsigned int word,
 		goto release;
 	}
 
-	addr = GEN4_FG_DMA4_BASE + SRAM_ADDR_OFFSET + (word - 300) * 2;
-	rc = chg_read(chg, addr, &lo);
-	if (rc < 0)
-		goto release;
-	rc = chg_read(chg, addr + 1, &hi);
-	if (rc < 0)
-		goto release;
-
-	*val = (hi << 8) | lo;
+	for (i = 0; i < len; i++) {
+		rc = chg_read(chg, addr + i, &stat);
+		if (rc < 0)
+			goto release;
+		buf[i] = stat;
+	}
 	rc = 0;
 
 release:
 	chg_masked_write(chg, MEM_IF_MEM_INTF_CFG, MEM_ACCESS_REQ | IACS_SLCT, 0);
 release_arb:
 	chg_masked_write(chg, MEM_IF_MEM_ARB_CFG, MEM_ARB_REQ, 0);
+	return rc;
+}
+
+static int fg_sram_read_word(struct pm8150b_chg *chg, unsigned int word,
+			     unsigned int *val)
+{
+	u8 buf[2];
+	int rc;
+
+	rc = fg_sram_read(chg, word, buf, sizeof(buf));
+	if (!rc)
+		*val = get_unaligned_le16(buf);
 	return rc;
 }
 
@@ -2129,6 +2158,87 @@ static void chg_count_cycles(struct pm8150b_chg *chg)
 	}
 }
 
+/* How far the charge count is, in parts of CC_SOC_FULL of the profile. */
+static int fg_read_charge(struct pm8150b_chg *chg, int *cc)
+{
+	u8 buf[4];
+	int i, rc;
+
+	for (i = 0; i < 3; i++) {
+		rc = fg_sram_read(chg, CC_SOC_WORD, buf, sizeof(buf));
+		if (!rc) {
+			*cc = (int)get_unaligned_le32(buf);
+			return 0;
+		}
+	}
+
+	return rc;
+}
+
+/*
+ * Measure what the cell holds in a charge from nearly empty to full, with
+ * the limits of the 4.14 driver: start at 15 % or below, stay between 15 and
+ * 50 degrees, see at least half of the capacity go in, and then move the old
+ * value by no more than +0.5 % or -10 %.
+ */
+static void chg_learn_capacity(struct pm8150b_chg *chg)
+{
+	unsigned int soc, nominal, full_uah;
+	__le16 stored;
+	int cc, rc;
+
+	if (!chg->nvmem)
+		return;
+
+	if (!chg->temp_valid || chg->temp_deci < 150 || chg->temp_deci > 500 ||
+	    !chg->usb_present || fg_get_raw_soc(chg, &soc)) {
+		chg->learning = false;
+		return;
+	}
+
+	if (!chg->learning) {
+		if (chg->status != POWER_SUPPLY_STATUS_CHARGING ||
+		    soc > FULL_SOC_RAW * 15 / 100 || fg_read_charge(chg, &cc))
+			return;
+
+		chg->learn_cc = cc;
+		chg->learn_uah = mult_frac(chg->full_uah, soc, FULL_SOC_RAW);
+		chg->learning = true;
+		return;
+	}
+
+	/* A short break, for a hot phone say, does not disturb the count. */
+	if (chg->status != POWER_SUPPLY_STATUS_FULL)
+		return;
+
+	chg->learning = false;
+	if (fg_read_charge(chg, &cc) ||
+	    fg_sram_read_word(chg, NOM_CAP_WORD, &nominal))
+		return;
+
+	cc -= chg->learn_cc;
+	if (cc < CC_SOC_FULL / 2 || cc > CC_SOC_FULL / 4 * 5 ||
+	    nominal * 1000 < chg->full_design_uah / 10 * 8 ||
+	    nominal * 1000 > chg->full_design_uah / 10 * 12)
+		return;
+
+	full_uah = chg->learn_uah +
+		   (unsigned int)div_u64((u64)cc * nominal * 1000, CC_SOC_FULL);
+	full_uah = clamp(full_uah, chg->full_uah / 10 * 9,
+			 chg->full_uah / 1000 * 1005);
+	full_uah = clamp(full_uah, chg->full_design_uah / 2,
+			 chg->full_design_uah / 10 * 11);
+
+	stored = cpu_to_le16(full_uah / 1000);
+	rc = nvmem_device_write(chg->nvmem, FG_SDAM_CAPACITY, sizeof(stored),
+				&stored);
+	if (rc < 0)
+		dev_warn(chg->dev, "failed to store the capacity: %d\n", rc);
+
+	dev_info(chg->dev, "capacity %u -> %u uAh\n", chg->full_uah, full_uah);
+	WRITE_ONCE(chg->full_uah, full_uah);
+}
+
 static void chg_status_work(struct work_struct *work)
 {
 	struct pm8150b_chg *chg =
@@ -2205,6 +2315,8 @@ static void chg_status_work(struct work_struct *work)
 		chg->temp_valid = false;
 		changed = true;
 	}
+
+	chg_learn_capacity(chg);
 
 	if (!fg_read_current_ua(chg, &current_ua)) {
 		if (!chg->current_valid || current_ua != chg->current_ua) {
@@ -2500,8 +2612,7 @@ static int chg_read_therm_levels(struct pm8150b_chg *chg)
 }
 
 /*
- * Take the cell's history over from the 4.14 driver.  This driver does not
- * learn the capacity, so the last value stays in use.  Anything that the
+ * Take the cell's history over from the 4.14 driver.  Anything that the
  * cell cannot have is ignored.
  */
 static void chg_read_history(struct pm8150b_chg *chg)

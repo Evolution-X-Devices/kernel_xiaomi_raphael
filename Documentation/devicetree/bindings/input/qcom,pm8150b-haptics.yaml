@@ -34,8 +34,14 @@ properties:
   vdd-supply:
     description: External boost regulator on boards with a separate power stage.
 
+  qcom,actuator-erm:
+    type: boolean
+    description: The motor is an eccentric rotating mass instead of an LRA.
+
   qcom,lra-period-us:
-    description: Nominal resonant period of the actuator.
+    description:
+      Nominal resonant period of the actuator, or the length of a sample
+      for an ERM.
     minimum: 5
     maximum: 20475
 

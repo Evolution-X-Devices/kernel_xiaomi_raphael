@@ -16,8 +16,8 @@
  * profile asks for, derated by the profile's JEITA and step-charging
  * tables.  On boards that fit an SMB1390 charge pump, the pump takes the
  * charge path over from the buck converter at the 9 V input class, see
- * chg_cp_enable().  OTG boost is left to the hardware defaults and is not
- * driven from software here.
+ * chg_cp_enable().  The OTG boost belongs to the "usb_vbus" regulator of
+ * the Type-C port, this driver only keeps off the port while it is on.
  */
 
 #include <linux/bitfield.h>
@@ -63,6 +63,8 @@
 #define CHGR_FLOAT_VOLTAGE_CFG		0x1070
 
 /* DCDC peripheral (0x1100) */
+#define DCDC_CMD_OTG			0x1140
+#define OTG_EN				BIT(0)
 #define DCDC_FSW_SEL			0x1150
 #define ICL_MAX_STATUS			0x1106
 #define POWER_PATH_STATUS		0x110b
@@ -801,7 +803,7 @@ static int chg_usb_online(struct pm8150b_chg *chg, int *online)
 	return 0;
 }
 
-/* Is anything plugged into USB? */
+/* Is a source plugged into USB?  Our own OTG output is not one. */
 static int chg_usb_present(struct pm8150b_chg *chg, int *present)
 {
 	unsigned int stat;
@@ -812,6 +814,15 @@ static int chg_usb_present(struct pm8150b_chg *chg, int *present)
 		return rc;
 
 	*present = !!(stat & USBIN_PLUGIN_RT_STS);
+	if (!*present)
+		return 0;
+
+	rc = chg_read(chg, DCDC_CMD_OTG, &stat);
+	if (rc < 0)
+		return rc;
+
+	if (stat & OTG_EN)
+		*present = 0;
 	return 0;
 }
 
@@ -842,7 +853,8 @@ static void chg_dpdm_policy(struct pm8150b_chg *chg, const struct chg_source *sr
 {
 	bool host;
 
-	if (src->usb_type == POWER_SUPPLY_USB_TYPE_UNKNOWN)
+	/* An old verdict must not take the pair from a USB device. */
+	if (!chg->usb_present || src->usb_type == POWER_SUPPLY_USB_TYPE_UNKNOWN)
 		return;
 
 	/*
@@ -2136,12 +2148,11 @@ static void chg_status_work(struct work_struct *work)
 	/*
 	 * When a source appears, take D+/D- over from the gadget and run the
 	 * QC handshake over the classification once the input has settled;
-	 * see chg_detect_work().  Nothing needs poking on the way out beyond
-	 * dropping the handshake again, and the pair can rest where it is
-	 * until the next source shows up.
+	 * see chg_detect_work().  On the way out drop the handshake and give
+	 * the pair back, since the next thing plugged in may be a USB device.
 	 */
 	if (!chg_usb_present(chg, &present) && present != chg->usb_present) {
-		chg_dpdm_float(chg, true);
+		chg_dpdm_float(chg, present);
 		if (present) {
 			chg->detecting = true;
 			schedule_delayed_work(&chg->detect_work,

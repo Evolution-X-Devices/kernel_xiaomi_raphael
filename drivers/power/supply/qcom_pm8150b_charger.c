@@ -31,9 +31,11 @@
 #include <linux/platform_device.h>
 #include <linux/pm_wakeup.h>
 #include <linux/power_supply.h>
+#include <linux/property.h>
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
 #include <linux/sysfs.h>
+#include <linux/thermal.h>
 #include <linux/types.h>
 #include <linux/unaligned.h>
 #include <linux/workqueue.h>
@@ -351,6 +353,8 @@
 #define VBATT_DENR			1000
 #define FULL_SOC_RAW			255
 
+#define CHG_THERM_MAX			16
+
 /*
  * The 4.14 driver keeps the battery's history in a scratch area of the
  * PMIC that survives power off: a cookie, how often the cell was charged
@@ -460,6 +464,15 @@ struct pm8150b_chg {
 	 * wire carries, see chg_get_vbus_uv().
 	 */
 	struct iio_channel	*vbus;
+
+	/*
+	 * Charge currents by thermal level, for the buck converter and for
+	 * the charge pump.  The last level stops charging.
+	 */
+	u32			therm_fcc_ua[CHG_THERM_MAX];
+	u32			therm_cp_fcc_ua[CHG_THERM_MAX];
+	unsigned int		therm_levels;
+	unsigned int		therm_level;
 
 	/* Battery history, see chg_read_history(). */
 	struct nvmem_device	*nvmem;
@@ -1445,6 +1458,7 @@ static void chg_cp_disable(struct pm8150b_chg *chg)
  */
 static bool chg_update_limits(struct pm8150b_chg *chg)
 {
+	unsigned int level = READ_ONCE(chg->therm_level);
 	unsigned int fcc_ua, fv_uv = chg->fv_uv;
 	bool changed = false;
 	int vbat_uv, val;
@@ -1459,6 +1473,11 @@ static bool chg_update_limits(struct pm8150b_chg *chg)
 	 */
 	fcc_ua = chg_cp_converting(chg) && chg->cp_fcc_ua ? chg->cp_fcc_ua
 							  : chg->fcc_ua;
+
+	if (level)
+		fcc_ua = min(fcc_ua, chg_cp_converting(chg) ?
+				     chg->therm_cp_fcc_ua[level] :
+				     chg->therm_fcc_ua[level]);
 
 	if (!chg->temp_valid)
 		fcc_ua = min_t(unsigned int, fcc_ua, TEMP_UNKNOWN_FCC_UA);
@@ -1677,6 +1696,46 @@ static int chg_battery_get_property(struct power_supply *psy,
 	return rc;
 }
 
+static int chg_set_therm_level(struct pm8150b_chg *chg, unsigned long level)
+{
+	if (level && level >= chg->therm_levels)
+		return -EINVAL;
+
+	if (xchg(&chg->therm_level, level) != level)
+		mod_delayed_work(system_percpu_wq, &chg->status_work, 0);
+	return 0;
+}
+
+static int chg_cooling_get_max_state(struct thermal_cooling_device *cdev,
+				     unsigned long *state)
+{
+	struct pm8150b_chg *chg = cdev->devdata;
+
+	*state = chg->therm_levels - 1;
+	return 0;
+}
+
+static int chg_cooling_get_cur_state(struct thermal_cooling_device *cdev,
+				     unsigned long *state)
+{
+	struct pm8150b_chg *chg = cdev->devdata;
+
+	*state = READ_ONCE(chg->therm_level);
+	return 0;
+}
+
+static int chg_cooling_set_cur_state(struct thermal_cooling_device *cdev,
+				     unsigned long state)
+{
+	return chg_set_therm_level(cdev->devdata, state);
+}
+
+static const struct thermal_cooling_device_ops chg_cooling_ops = {
+	.get_max_state = chg_cooling_get_max_state,
+	.get_cur_state = chg_cooling_get_cur_state,
+	.set_cur_state = chg_cooling_set_cur_state,
+};
+
 /*
  * The 4.14 kernel has this file, and Android's charging control writes to
  * it.  The input stays on while charging is held off, so the phone then
@@ -1708,8 +1767,46 @@ static ssize_t charging_enabled_store(struct device *dev,
 }
 static DEVICE_ATTR_RW(charging_enabled);
 
+/* The thermal level by hand, under the same names as in qcom_smbx.c. */
+static ssize_t system_temp_level_show(struct device *dev,
+				      struct device_attribute *attr, char *buf)
+{
+	struct pm8150b_chg *chg = power_supply_get_drvdata(to_power_supply(dev));
+
+	return sysfs_emit(buf, "%u\n", READ_ONCE(chg->therm_level));
+}
+
+static ssize_t system_temp_level_store(struct device *dev,
+				       struct device_attribute *attr,
+				       const char *buf, size_t count)
+{
+	struct pm8150b_chg *chg = power_supply_get_drvdata(to_power_supply(dev));
+	unsigned long level;
+	int rc;
+
+	rc = kstrtoul(buf, 10, &level);
+	if (rc)
+		return rc;
+
+	rc = chg_set_therm_level(chg, level);
+	return rc ? rc : count;
+}
+static DEVICE_ATTR_RW(system_temp_level);
+
+static ssize_t system_temp_level_max_show(struct device *dev,
+					  struct device_attribute *attr,
+					  char *buf)
+{
+	struct pm8150b_chg *chg = power_supply_get_drvdata(to_power_supply(dev));
+
+	return sysfs_emit(buf, "%u\n", chg->therm_levels ? chg->therm_levels - 1 : 0);
+}
+static DEVICE_ATTR_RO(system_temp_level_max);
+
 static struct attribute *chg_battery_attrs[] = {
 	&dev_attr_charging_enabled.attr,
+	&dev_attr_system_temp_level.attr,
+	&dev_attr_system_temp_level_max.attr,
 	NULL
 };
 ATTRIBUTE_GROUPS(chg_battery);
@@ -2131,7 +2228,8 @@ static void chg_status_work(struct work_struct *work)
 	}
 
 	/* This also stops the pump below, which ignores the charge command. */
-	if (READ_ONCE(chg->user_hold))
+	if (READ_ONCE(chg->user_hold) ||
+	    (chg->therm_levels && READ_ONCE(chg->therm_level) == chg->therm_levels - 1))
 		allow = false;
 
 	if (allow != chg->charge_allowed) {
@@ -2364,6 +2462,32 @@ static int chg_read_battery_limits(struct pm8150b_chg *chg)
 	return 0;
 }
 
+/* Both tables are optional, but one is of no use without the other. */
+static int chg_read_therm_levels(struct pm8150b_chg *chg)
+{
+	static const char * const props[] = {
+		"qcom,thermal-fcc-microamp",
+		"qcom,thermal-charge-pump-fcc-microamp",
+	};
+	u32 *tables[] = { chg->therm_fcc_ua, chg->therm_cp_fcc_ua };
+	int i, count[ARRAY_SIZE(props)], rc;
+
+	if (!device_property_present(chg->dev, props[0]))
+		return 0;
+
+	for (i = 0; i < ARRAY_SIZE(props); i++) {
+		count[i] = device_property_count_u32(chg->dev, props[i]);
+		if (count[i] < 2 || count[i] > CHG_THERM_MAX || count[i] != count[0])
+			return dev_err_probe(chg->dev, -EINVAL, "invalid %s\n", props[i]);
+		rc = device_property_read_u32_array(chg->dev, props[i], tables[i], count[i]);
+		if (rc)
+			return dev_err_probe(chg->dev, rc, "%s\n", props[i]);
+	}
+	chg->therm_levels = count[0];
+
+	return 0;
+}
+
 /*
  * Take the cell's history over from the 4.14 driver.  This driver does not
  * learn the capacity, so the last value stays in use.  Anything that the
@@ -2590,6 +2714,10 @@ static int chg_probe(struct platform_device *pdev)
 	if (rc < 0)
 		return rc;
 
+	rc = chg_read_therm_levels(chg);
+	if (rc)
+		return rc;
+
 	cfg.drv_data = chg;
 	cfg.attr_grp = chg_battery_groups;
 
@@ -2614,6 +2742,16 @@ static int chg_probe(struct platform_device *pdev)
 	if (IS_ERR(chg->usb))
 		return dev_err_probe(chg->dev, PTR_ERR(chg->usb),
 				     "usb psy\n");
+
+	if (chg->therm_levels) {
+		struct thermal_cooling_device *cdev;
+
+		/* Thermal services look for this name. */
+		cdev = devm_thermal_of_cooling_device_register(chg->dev, 0, "battery", chg,
+							       &chg_cooling_ops);
+		if (IS_ERR(cdev))
+			dev_warn(chg->dev, "no cooling device: %pe\n", cdev);
+	}
 
 	/* Prime the cached state, including the battery temperature. */
 	schedule_delayed_work(&chg->status_work, 0);

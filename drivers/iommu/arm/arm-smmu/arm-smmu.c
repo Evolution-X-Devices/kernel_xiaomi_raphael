@@ -1019,7 +1019,7 @@ static struct iommu_domain *arm_smmu_domain_alloc_paging(struct device *dev)
 
 	/* The IPA SRAM mapping must be in place before its streams switch. */
 	if (of_device_is_compatible(dev->of_node, "qcom,sm8150-ipa") &&
-	    oneplus_sm8150_machine()) {
+	    sm8150_android_machine()) {
 		ret = arm_smmu_rpm_get(smmu);
 		if (ret < 0)
 			goto err_free;

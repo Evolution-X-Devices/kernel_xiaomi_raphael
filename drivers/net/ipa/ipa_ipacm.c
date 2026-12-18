@@ -888,7 +888,7 @@ int ipa_ipacm_start(struct ipa *ipa)
 	struct ipa_ipacm *active;
 	int ret;
 
-	if (!ipa->wdi2 || !oneplus_sm8150_machine())
+	if (!ipa->wdi2 || !sm8150_android_machine())
 		return 0;
 	guard(mutex)(&ipa_ipacm_device_lock);
 	active = rcu_dereference_protected(ipa_ipacm_device,

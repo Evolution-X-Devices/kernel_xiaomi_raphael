@@ -288,7 +288,7 @@ ipa_power_init(struct device *dev, const struct ipa_power_data *data)
 	}
 	power->dev = dev;
 	power->core = clk;
-	power->qos_pending = oneplus_sm8150_machine();
+	power->qos_pending = sm8150_android_machine();
 	power->interconnect_count = data->interconnect_count;
 
 	ret = ipa_interconnect_init(power, data->interconnect_data);

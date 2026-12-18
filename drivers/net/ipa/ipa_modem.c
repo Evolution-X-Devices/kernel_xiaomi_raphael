@@ -251,7 +251,7 @@ static int ipa_modem_ioctl(struct net_device *netdev, struct ifreq *ifr,
 		return -EOPNOTSUPP;
 
 	if (priv->ipa->version != IPA_VERSION_4_1 ||
-	    !oneplus_sm8150_machine())
+	    !sm8150_android_machine())
 		return -EOPNOTSUPP;
 
 	if (!ns_capable(dev_net(netdev)->user_ns, CAP_NET_ADMIN))

@@ -1046,7 +1046,7 @@ static void ipa_qmi_ready(struct ipa_qmi *ipa_qmi)
 			return;
 
 		/* OnePlus sends INIT_COMPLETE independently of the uC response. */
-		if (!ipa_qmi->uc_ready && !oneplus_sm8150_machine())
+		if (!ipa_qmi->uc_ready && !sm8150_android_machine())
 			return;
 		if (ipa_qmi->indication_sq.sq_family && !ipa_qmi->indication_sent)
 			ipa_server_init_complete(ipa_qmi);
@@ -1060,10 +1060,10 @@ static void ipa_qmi_ready(struct ipa_qmi *ipa_qmi)
 
 	/* We're ready.  Start up normal operation */
 	ipa = container_of(ipa_qmi, struct ipa, qmi);
-	if (oneplus_sm8150_machine())
+	if (sm8150_android_machine())
 		ramoops_boot_progress("IPA modem handshake complete\n");
 	ret = ipa_modem_start(ipa);
-	if (oneplus_sm8150_machine())
+	if (sm8150_android_machine())
 		ramoops_boot_progress("IPA modem start=%d uc=%d fault=%d\n", ret,
 				      READ_ONCE(ipa->uc_loaded), READ_ONCE(ipa->uc_faulted));
 	if (ret)
@@ -1400,7 +1400,7 @@ init_modem_driver_req(struct ipa_qmi *ipa_qmi)
 
 	/* OnePlus sets the SSR flag only after uC initialization. */
 	req.skip_uc_load = READ_ONCE(ipa->uc_loaded);
-	req.skip_uc_load_valid = req.skip_uc_load || !oneplus_sm8150_machine();
+	req.skip_uc_load_valid = req.skip_uc_load || !sm8150_android_machine();
 
 	/* We only have to initialize most of it once */
 	if (req.platform_type_valid)
@@ -1600,7 +1600,7 @@ static const struct qmi_ops ipa_client_ops = {
 int ipa_qmi_setup(struct ipa *ipa)
 {
 	struct ipa_qmi *ipa_qmi = &ipa->qmi;
-	bool ipacm = ipa->wdi2 && oneplus_sm8150_machine();
+	bool ipacm = ipa->wdi2 && sm8150_android_machine();
 	const struct qmi_msg_handler *server_handlers;
 	size_t client_size, server_size;
 	int ret;

@@ -42,7 +42,7 @@ static bool rmnet_vnd_ipa_perf(const struct net_device *dev)
 	const struct rmnet_priv *priv = netdev_priv(dev);
 	struct device *parent = priv->real_dev->dev.parent;
 
-	return oneplus_sm8150_machine() &&
+	return sm8150_android_machine() &&
 	       of_device_is_compatible(dev_of_node(parent), "qcom,sm8150-ipa");
 }
 

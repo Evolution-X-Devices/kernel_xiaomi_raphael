@@ -387,7 +387,7 @@ static umode_t ufs_legacy_ahit_is_visible(struct kobject *kobj,
 	struct device *dev = kobj_to_dev(kobj);
 	struct ufs_hba *hba = dev_get_drvdata(dev);
 
-	if (!oneplus_sm8150_machine() ||
+	if (!sm8150_android_machine() ||
 	    !of_device_is_compatible(dev->of_node, "qcom,sm8150-ufshc") ||
 	    !ufshcd_is_auto_hibern8_supported(hba))
 		return 0;

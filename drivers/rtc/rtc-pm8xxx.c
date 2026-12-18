@@ -683,7 +683,7 @@ static void pm8xxx_shutdown(struct platform_device *pdev)
 			pm8xxx_rtc_write_uefi_offset(rtc_dd, rtc_dd->offset);
 	}
 
-	if (!rtc_dd->alarm_irq || !oneplus_sm8150_machine())
+	if (!rtc_dd->alarm_irq || !sm8150_android_machine())
 		return;
 
 	kernel_param_lock(THIS_MODULE);

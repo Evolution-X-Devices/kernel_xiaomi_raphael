@@ -67,9 +67,11 @@ int spmi_device_add(struct spmi_device *sdev)
 	const char *format = "%d-%02x";
 	int err;
 
-	if (ctrl->nr == 0 && oneplus_sm8150_machine() &&
+	if (ctrl->nr == 0 && sm8150_android_machine() &&
 	    ((sdev->usid == 0 && of_device_is_compatible(sdev->dev.of_node, "qcom,pm8150")) ||
-	     (sdev->usid == 2 && of_device_is_compatible(sdev->dev.of_node, "qcom,pm8150b"))) &&
+	     (sdev->usid == 2 && of_device_is_compatible(sdev->dev.of_node, "qcom,pm8150b")) ||
+	     (sdev->usid == 5 && !oneplus_sm8150_machine() &&
+	      of_device_is_compatible(sdev->dev.of_node, "qcom,pm8150l"))) &&
 	    !strcmp(dev_name(ctrl->dev.parent), "c440000.qcom,spmi"))
 		format = "spmi%d-%02x";
 

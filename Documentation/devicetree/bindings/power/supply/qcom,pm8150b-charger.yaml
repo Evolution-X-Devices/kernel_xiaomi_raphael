@@ -54,6 +54,34 @@ properties:
 
   monitored-battery: true
 
+  nvmem:
+    maxItems: 1
+    description:
+      PMIC memory with the cycle count and the learned capacity of the
+      battery.
+
+  nvmem-names:
+    items:
+      - const: history
+
+  qcom,thermal-fcc-microamp:
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    minItems: 2
+    maxItems: 16
+    description:
+      Highest charge current at each thermal level with the buck converter.
+      The last level stops charging.
+
+  qcom,thermal-charge-pump-fcc-microamp:
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    minItems: 2
+    maxItems: 16
+    description:
+      The same with the charge pump, with as many entries.
+
+  "#cooling-cells":
+    const: 2
+
   charge-pump-supply:
     description:
       Phandle to the SMB1390 charge pump's regulator, see

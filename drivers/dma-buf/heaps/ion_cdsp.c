@@ -144,10 +144,10 @@ int __init ion_cdsp_init(void)
 	void __iomem *base;
 	int ret;
 
-	if (!oneplus_sm8150_machine())
+	if (!sm8150_android_machine())
 		return -ENODEV;
 
-	/* The two OnePlus boards reserve precisely this range for CP_CDSP. */
+	/* These boards reserve precisely this range for CP_CDSP. */
 	node = of_find_node_by_path("/reserved-memory/memory@a4c00000");
 	if (!of_device_is_available(node) ||
 	    !of_property_present(node, "no-map") ||

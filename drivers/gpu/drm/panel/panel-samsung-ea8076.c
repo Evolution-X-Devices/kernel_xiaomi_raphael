@@ -31,6 +31,7 @@
 #include <drm/drm_panel.h>
 #include <drm/drm_probe_helper.h>
 #include <drm/msm_dpu.h>
+#include <drm/panel-samsung-ea8076.h>
 
 /* Manufacturer Command Set */
 #define MCS_PASSWD1		0xf0
@@ -89,7 +90,22 @@ struct ea8076 {
 	bool dc_active;
 	bool doze;
 	bool doze_high;
+	enum msm_dpu_panel_power_state state;
 };
+
+static BLOCKING_NOTIFIER_HEAD(ea8076_notifiers);
+
+int ea8076_register_notifier(struct notifier_block *nb)
+{
+	return blocking_notifier_chain_register(&ea8076_notifiers, nb);
+}
+EXPORT_SYMBOL_GPL(ea8076_register_notifier);
+
+int ea8076_unregister_notifier(struct notifier_block *nb)
+{
+	return blocking_notifier_chain_unregister(&ea8076_notifiers, nb);
+}
+EXPORT_SYMBOL_GPL(ea8076_unregister_notifier);
 
 /* Brightness to opacity of the black layer that hides it, 255 is opaque. */
 struct ea8076_dim {
@@ -552,6 +568,11 @@ static void ea8076_lp_changed(void *data, enum msm_dpu_panel_power_state state)
 {
 	struct ea8076 *ctx = data;
 	int ret;
+
+	if (ctx->state != state) {
+		ctx->state = state;
+		blocking_notifier_call_chain(&ea8076_notifiers, state, NULL);
+	}
 
 	guard(mutex)(&ctx->lock);
 	if (state == MSM_DPU_PANEL_OFF)

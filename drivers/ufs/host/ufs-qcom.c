@@ -959,10 +959,19 @@ static void ufs_qcom_dev_ref_clk_ctrl(struct ufs_qcom_host *host, bool enable)
 		/*
 		 * If we call hibern8 exit after this, we need to make sure that
 		 * device ref_clk is stable for at least 1us before the hibern8
-		 * exit command.
+		 * exit command.  The parts used on raphael need a lot longer,
+		 * most of all those of Western Digital and SK hynix.
 		 */
-		if (enable)
-			udelay(1);
+		if (enable) {
+			u16 vendor = host->hba->dev_info.wmanufacturerid;
+
+			if (!of_machine_is_compatible("xiaomi,raphael"))
+				udelay(1);
+			else if (vendor == UFS_VENDOR_WDC || vendor == UFS_VENDOR_SKHYNIX)
+				usleep_range(960, 970);
+			else
+				usleep_range(200, 210);
+		}
 
 		host->is_dev_ref_clk_enabled = enable;
 	}

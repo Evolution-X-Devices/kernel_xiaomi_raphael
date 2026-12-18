@@ -1057,6 +1057,7 @@ static irqreturn_t goodix_ts_threadirq_func(int irq, void *data)
 			/* report touch */
 			goodix_ts_report_finger(core_data->input_dev,
 					&ts_event->touch_data);
+			goodix_raphael_touch(&ts_event->touch_data);
 		}
 		if (ts_dev->board_data.pen_enable &&
 			ts_event->event_type == EVENT_PEN) {
@@ -1622,7 +1623,7 @@ static void goodix_ts_release_connects(struct goodix_ts_core *core_data)
  * goodix_ts_suspend - Touchscreen suspend function
  * Called by PM/FB/EARLYSUSPEN module to put the device to  sleep
  */
-static int goodix_ts_suspend(struct goodix_ts_core *core_data)
+int goodix_ts_suspend(struct goodix_ts_core *core_data)
 {
 	struct goodix_ext_module *ext_module, *next;
 	struct goodix_ts_device *ts_dev = core_data->ts_dev;
@@ -1702,7 +1703,7 @@ out:
  * goodix_ts_resume - Touchscreen resume function
  * Called by PM/FB/EARLYSUSPEN module to wakeup device
  */
-static int goodix_ts_resume(struct goodix_ts_core *core_data)
+int goodix_ts_resume(struct goodix_ts_core *core_data)
 {
 	struct goodix_ext_module *ext_module, *next;
 	struct goodix_ts_device *ts_dev =
@@ -1710,7 +1711,8 @@ static int goodix_ts_resume(struct goodix_ts_core *core_data)
 	int r;
 
 	ts_info("Resume start");
-	goodix_ts_release_connects(core_data);
+	if (!goodix_raphael_keep_finger())
+		goodix_ts_release_connects(core_data);
 
 	mutex_lock(&goodix_modules.mutex);
 	if (!list_empty(&goodix_modules.head)) {
@@ -1789,6 +1791,8 @@ static int goodix_ts_pm_suspend(struct device *dev)
 	struct goodix_ts_core *core_data =
 		dev_get_drvdata(dev);
 
+	if (goodix_raphael_pm(true))
+		return 0;
 	return goodix_ts_suspend(core_data);
 }
 /**
@@ -1800,6 +1804,8 @@ static int goodix_ts_pm_resume(struct device *dev)
 	struct goodix_ts_core *core_data =
 		dev_get_drvdata(dev);
 
+	if (goodix_raphael_pm(false))
+		return 0;
 	return goodix_ts_resume(core_data);
 }
 #endif
@@ -1873,6 +1879,10 @@ int goodix_ts_stage2_init(struct goodix_ts_core *core_data)
 
 	/* esd protector */
 	goodix_ts_esd_init(core_data);
+
+	r = goodix_raphael_init(core_data);
+	if (r < 0)
+		ts_err("failed to set up gestures: %d", r);
 	return 0;
 exit:
 	if (ts_dev->board_data.pen_enable)
@@ -1978,6 +1988,7 @@ static void goodix_ts_remove(struct platform_device *pdev)
 	core_module_prob_sate = CORE_MODULE_REMOVED;
 	if (atomic_read(&core_data->ts_esd.esd_on))
 		goodix_ts_esd_off(core_data);
+	goodix_raphael_exit(core_data);
 	goodix_remove_all_ext_modules();
 
 	/*

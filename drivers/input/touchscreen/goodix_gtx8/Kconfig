@@ -47,6 +47,15 @@ config TOUCHSCREEN_GOODIX_GTX8_GESTURE
 	  registers with the touch core driver when loaded.  It can be
 	  removed without unloading the core driver.
 
+config TOUCHSCREEN_GOODIX_GTX8_RAPHAEL
+	bool "Screen-off gestures on the Redmi K20 Pro"
+	depends on DRM_PANEL_SAMSUNG_EA8076=y
+	depends on !TOUCHSCREEN_GOODIX_GTX8_GESTURE
+	help
+	  Say Y here to put the controller to sleep with the panel, and to
+	  report double taps, single taps and fingerprint presses to
+	  Android's sensor HAL while the screen is off.
+
 config TOUCHSCREEN_GOODIX_GTX8_TOOLS
 	bool "Goodix GTx8 debug tools"
 	default n

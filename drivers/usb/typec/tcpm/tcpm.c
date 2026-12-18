@@ -4824,7 +4824,10 @@ static int tcpm_pd_select_pdo(struct tcpm_port *port, int *sink_pdo,
 		}
 
 		if (port->tcpc->internal_psy &&
-		    (type != PDO_TYPE_FIXED || max_src_mv != VSAFE5V || !src_ma))
+		    (type != PDO_TYPE_FIXED || !src_ma ||
+		     (max_src_mv != VSAFE5V &&
+		      (!port->sink_contract_ops ||
+		       max_src_mv > port->tcpc->internal_max_mv))))
 			continue;
 
 		for (j = 0; j < port->nr_snk_pdo; j++) {
@@ -9732,6 +9735,15 @@ int devm_tcpm_register_sink_contract_ops(struct device *dev,
 	    port->vbus_charge && port->vbus_present &&
 	    port->state != SNK_TRANSITION_SINK && port->state != SNK_TRANSITION_SINK_VBUS)
 		tcpm_apply_sink_contract(port);
+
+	/* The first contract was for 5 V, as nobody would have handled more. */
+	if (port->tcpc->internal_max_mv > VSAFE5V && port->state == SNK_READY &&
+	    port->pd_capable && !port->pps_data.active) {
+		port->upcoming_state = SNK_NEGOTIATE_CAPABILITIES;
+		port->update_sink_caps = true;
+		if (tcpm_ams_start(port, POWER_NEGOTIATION) == -EAGAIN)
+			port->upcoming_state = INVALID_STATE;
+	}
 
 	return 0;
 }

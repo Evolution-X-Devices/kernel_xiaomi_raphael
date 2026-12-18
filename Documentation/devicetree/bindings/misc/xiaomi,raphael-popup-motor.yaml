@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/misc/xiaomi,raphael-popup-motor.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Xiaomi popup camera stepper motor
+
+maintainers:
+  - Joey <joey@evolution-x.org>
+
+description:
+  A TI DRV8846 moves the front camera. Each PWM period is one step, and a
+  motion ramps up, runs at full speed and ramps down again.
+
+properties:
+  compatible:
+    const: xiaomi,raphael-popup-motor
+
+  pwms:
+    maxItems: 1
+
+  dir-gpios:
+    maxItems: 1
+
+  mode-gpios:
+    minItems: 2
+    maxItems: 2
+
+  power-gpios:
+    maxItems: 1
+
+  sleep-gpios:
+    maxItems: 1
+
+  xiaomi,step-mode:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Level of the two mode pins, M0 in bit 0.
+    maximum: 3
+
+patternProperties:
+  '^xiaomi,(ramp-up|high|ramp-down)-period-ns$':
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Step period in this phase.
+
+  '^xiaomi,(ramp-up|high|ramp-down)-ms$':
+    description: Length of this phase.
+
+required:
+  - compatible
+  - pwms
+  - dir-gpios
+  - mode-gpios
+  - power-gpios
+  - sleep-gpios
+  - xiaomi,step-mode
+  - xiaomi,ramp-up-period-ns
+  - xiaomi,ramp-up-ms
+  - xiaomi,high-period-ns
+  - xiaomi,high-ms
+  - xiaomi,ramp-down-period-ns
+  - xiaomi,ramp-down-ms
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+
+    popup-motor {
+        compatible = "xiaomi,raphael-popup-motor";
+        pwms = <&pm8150l_lpg 4 1000000>;
+        dir-gpios = <&tlmm 9 GPIO_ACTIVE_HIGH>;
+        mode-gpios = <&tlmm 21 GPIO_ACTIVE_HIGH>,
+                     <&tlmm 33 GPIO_ACTIVE_HIGH>;
+        power-gpios = <&tlmm 130 GPIO_ACTIVE_HIGH>;
+        sleep-gpios = <&tlmm 35 GPIO_ACTIVE_LOW>;
+        xiaomi,step-mode = <2>;
+        xiaomi,ramp-up-period-ns = <625000>;
+        xiaomi,ramp-up-ms = <50>;
+        xiaomi,high-period-ns = <52083>;
+        xiaomi,high-ms = <720>;
+        xiaomi,ramp-down-period-ns = <625000>;
+        xiaomi,ramp-down-ms = <50>;
+    };

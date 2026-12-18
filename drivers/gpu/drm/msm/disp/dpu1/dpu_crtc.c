@@ -710,6 +710,22 @@ void dpu_crtc_vblank_callback(struct drm_crtc *crtc)
 	trace_dpu_crtc_vblank_cb(DRMID(crtc));
 }
 
+/* Frames per second in tenths, measured over at least one second. */
+static void dpu_crtc_count_frame(struct dpu_crtc *dpu_crtc)
+{
+	ktime_t now = ktime_get();
+	s64 us = ktime_us_delta(now, READ_ONCE(dpu_crtc->fps_start));
+
+	dpu_crtc->fps_frames++;
+	if (us < USEC_PER_SEC)
+		return;
+
+	WRITE_ONCE(dpu_crtc->fps_x10,
+		   div64_s64((s64)dpu_crtc->fps_frames * 10 * USEC_PER_SEC, us));
+	WRITE_ONCE(dpu_crtc->fps_start, now);
+	dpu_crtc->fps_frames = 0;
+}
+
 static void dpu_crtc_frame_event_work(struct kthread_work *work)
 {
 	struct dpu_crtc_frame_event *fevent = container_of(work,
@@ -756,6 +772,9 @@ static void dpu_crtc_frame_event_work(struct kthread_work *work)
 
 	if (frame_done)
 		complete_all(&dpu_crtc->frame_done_comp);
+
+	if (fevent->event & DPU_ENCODER_FRAME_EVENT_DONE)
+		dpu_crtc_count_frame(dpu_crtc);
 
 	spin_lock_irqsave(&dpu_crtc->spin_lock, flags);
 	list_add_tail(&fevent->list, &dpu_crtc->frame_event_list);
@@ -2911,8 +2930,24 @@ static ssize_t vsync_event_show(struct device *dev,
 }
 static DEVICE_ATTR_RO(vsync_event);
 
+static ssize_t measured_fps_show(struct device *dev,
+				 struct device_attribute *attr, char *buf)
+{
+	struct dpu_crtc *dpu_crtc = dev_get_drvdata(dev);
+	unsigned int fps = READ_ONCE(dpu_crtc->fps_x10);
+
+	/* Nothing is counted while the picture stands still. */
+	if (ktime_us_delta(ktime_get(), READ_ONCE(dpu_crtc->fps_start)) > 2 * USEC_PER_SEC)
+		fps = 0;
+
+	return sysfs_emit(buf, "fps: %u.%u duration:%lu frame_count:%u\n",
+			  fps / 10, fps % 10, USEC_PER_SEC, fps / 10);
+}
+static DEVICE_ATTR_RO(measured_fps);
+
 static struct attribute *dpu_crtc_sde_attrs[] = {
 	&dev_attr_vsync_event.attr,
+	&dev_attr_measured_fps.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(dpu_crtc_sde);

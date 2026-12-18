@@ -48,6 +48,7 @@
 #define TFA9874_GUAC_FW_SIZE		3575
 #define TFA9874_GUAC_RECEIVER_ADDR	0x34
 #define TFA9874_GUAC_SPEAKER_ADDR	0x35
+#define TFA9874_PM3_SIZE_OFFSET	6
 #define TFA9874_PM3_INDEX_OFFSET	46
 #define TFA9874_PM3_PROFILE_ID		0x1234
 
@@ -124,6 +125,7 @@ struct tfa9874 {
 	bool boost_requested;
 	bool reset_held;
 	int configured_slot;
+	bool mono;
 	int probe_error;
 };
 
@@ -213,6 +215,28 @@ tfa9874_guac_match_device(const struct firmware *fw, unsigned int address)
 
 	name = tfa9874_pm3_item(fw, &part->name, TFA9874_PM3_STRING, 2);
 	if (!name || memcmp(name, address == TFA9874_GUAC_RECEIVER_ADDR ? "P" : "Q", 2))
+		return ERR_PTR(-EINVAL);
+
+	return part;
+}
+
+/* Boards with a single amplifier ship a container that describes only it. */
+static const struct tfa9874_pm3_device *
+tfa9874_mono_match_device(const struct firmware *fw, unsigned int address)
+{
+	const struct tfa9874_pm3_ref *index;
+	const struct tfa9874_pm3_device *part;
+
+	if (fw->size < TFA9874_PM3_INDEX_OFFSET + sizeof(*index) ||
+	    memcmp(fw->data, "PM3_01", 6) ||
+	    get_unaligned_le32(fw->data + TFA9874_PM3_SIZE_OFFSET) != fw->size)
+		return ERR_PTR(-EINVAL);
+
+	index = (const void *)(fw->data + TFA9874_PM3_INDEX_OFFSET);
+	part = tfa9874_pm3_item(fw, index, TFA9874_PM3_DEVICE, sizeof(*part));
+	if (!part || part->address != address ||
+	    !tfa9874_pm3_item(fw, index, TFA9874_PM3_DEVICE,
+			      struct_size(part, items, part->count)))
 		return ERR_PTR(-EINVAL);
 
 	return part;
@@ -334,7 +358,8 @@ static int tfa9874_dai_startup(struct snd_pcm_substream *substream,
 	if (ret)
 		return ret;
 
-	part = tfa9874_guac_match_device(fw, client->addr);
+	part = tfa->mono ? tfa9874_mono_match_device(fw, client->addr) :
+			   tfa9874_guac_match_device(fw, client->addr);
 	if (IS_ERR(part)) {
 		release_firmware(fw);
 		dev_err_ratelimited(dai->dev, "Invalid TFA9874 container: %ld\n", PTR_ERR(part));
@@ -687,62 +712,17 @@ static int tfa9874_configure_down(struct i2c_client *client, struct tfa9874 *tfa
 	return ret ?: lock_ret;
 }
 
-static int tfa9874_dai_hw_params(struct snd_pcm_substream *substream,
-				struct snd_pcm_hw_params *params,
-				struct snd_soc_dai *dai)
+static int tfa9874_load_profile(struct snd_soc_dai *dai, unsigned int slot,
+				const char *expected)
 {
-	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
 	struct tfa9874 *tfa = snd_soc_dai_get_drvdata(dai);
 	struct i2c_client *client = to_i2c_client(dai->dev);
 	const struct tfa9874_pm3_profile *profile;
-	struct snd_soc_dai *receiver, *speaker;
-	struct tfa9874 *primary;
-	const char *expected, *name;
-	unsigned int i, profile_slot, slot;
-	bool receive, ultrasound;
-	u8 selected;
+	const char *name;
+	unsigned int i, profile_slot = slot;
 	size_t length;
 	int ret;
 
-	if (params_rate(params) != 48000 || params_channels(params) != 2)
-		return -EINVAL;
-
-	if (substream->stream == SNDRV_PCM_STREAM_CAPTURE &&
-	    params_format(params) == SNDRV_PCM_FORMAT_S16_LE && !rtd->dai_link->no_pcm)
-		return 0;
-	if (params_format(params) != SNDRV_PCM_FORMAT_S24_LE)
-		return -EINVAL;
-	if (substream->stream == SNDRV_PCM_STREAM_CAPTURE)
-		return 0;
-
-	ret = tfa9874_release_playback(dai);
-	if (ret)
-		return ret;
-
-	if (rtd->dai_link->num_codecs != 2)
-		return -EINVAL;
-
-	receiver = snd_soc_rtd_to_codec(rtd, 0);
-	speaker = snd_soc_rtd_to_codec(rtd, 1);
-	if (receiver->component->driver != &tfa9874_component ||
-	    to_i2c_client(receiver->dev)->addr != TFA9874_GUAC_RECEIVER_ADDR ||
-	    speaker->component->driver != &tfa9874_component ||
-	    to_i2c_client(speaker->dev)->addr != TFA9874_GUAC_SPEAKER_ADDR)
-		return -EINVAL;
-
-	primary = snd_soc_dai_get_drvdata(receiver);
-	ultrasound = IS_ENABLED(CONFIG_SND_SOC_QDSP6_ELLIPTIC) && q6elliptic_rx_only(rtd);
-	selected = ultrasound ? BIT(0) : tfa9874_chip_masks[primary->selection];
-	if (!primary->playback_enabled || !(selected & BIT(client->addr - TFA9874_GUAC_RECEIVER_ADDR)))
-		return 0;
-
-	receive = ultrasound || primary->profile == TFA9874_PROFILE_RECEIVER;
-	if (receive && dai != receiver)
-		return 0;
-
-	profile_slot = receive ? 0 : 1;
-	slot = profile_slot;
-	expected = profile_slot ? "speaker" : "receiver";
 	length = strlen(expected) + 1;
 	for (i = 0; i < tfa->part->count; i++) {
 		const struct tfa9874_pm3_ref *ref = &tfa->part->items[i];
@@ -773,6 +753,65 @@ static int tfa9874_dai_hw_params(struct snd_pcm_substream *substream,
 	}
 
 	return -EINVAL;
+}
+
+static int tfa9874_dai_hw_params(struct snd_pcm_substream *substream,
+				struct snd_pcm_hw_params *params,
+				struct snd_soc_dai *dai)
+{
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+	struct tfa9874 *tfa = snd_soc_dai_get_drvdata(dai);
+	struct i2c_client *client = to_i2c_client(dai->dev);
+	struct snd_soc_dai *receiver, *speaker;
+	struct tfa9874 *primary;
+	const char *expected;
+	unsigned int slot;
+	bool receive, ultrasound;
+	u8 selected;
+	int ret;
+
+	if (params_rate(params) != 48000 || params_channels(params) != 2)
+		return -EINVAL;
+
+	if (substream->stream == SNDRV_PCM_STREAM_CAPTURE &&
+	    params_format(params) == SNDRV_PCM_FORMAT_S16_LE && !rtd->dai_link->no_pcm)
+		return 0;
+	if (params_format(params) != SNDRV_PCM_FORMAT_S24_LE)
+		return -EINVAL;
+	if (substream->stream == SNDRV_PCM_STREAM_CAPTURE)
+		return 0;
+
+	ret = tfa9874_release_playback(dai);
+	if (ret)
+		return ret;
+
+	if (tfa->mono)
+		return tfa9874_load_profile(dai, 0, "speaker");
+
+	if (rtd->dai_link->num_codecs != 2)
+		return -EINVAL;
+
+	receiver = snd_soc_rtd_to_codec(rtd, 0);
+	speaker = snd_soc_rtd_to_codec(rtd, 1);
+	if (receiver->component->driver != &tfa9874_component ||
+	    to_i2c_client(receiver->dev)->addr != TFA9874_GUAC_RECEIVER_ADDR ||
+	    speaker->component->driver != &tfa9874_component ||
+	    to_i2c_client(speaker->dev)->addr != TFA9874_GUAC_SPEAKER_ADDR)
+		return -EINVAL;
+
+	primary = snd_soc_dai_get_drvdata(receiver);
+	ultrasound = IS_ENABLED(CONFIG_SND_SOC_QDSP6_ELLIPTIC) && q6elliptic_rx_only(rtd);
+	selected = ultrasound ? BIT(0) : tfa9874_chip_masks[primary->selection];
+	if (!primary->playback_enabled || !(selected & BIT(client->addr - TFA9874_GUAC_RECEIVER_ADDR)))
+		return 0;
+
+	receive = ultrasound || primary->profile == TFA9874_PROFILE_RECEIVER;
+	if (receive && dai != receiver)
+		return 0;
+
+	slot = receive ? 0 : 1;
+	expected = slot ? "speaker" : "receiver";
+	return tfa9874_load_profile(dai, slot, expected);
 }
 
 static int tfa9874_enable_output(struct snd_soc_dai *dai, bool boost)
@@ -866,6 +905,17 @@ static int tfa9874_dai_prepare(struct snd_pcm_substream *substream, struct snd_s
 		return 0;
 	if (!primary->playback_enabled)
 		return 0;
+	if (primary->mono) {
+		/* The CPU DAI is prepared first, so the bit clock runs by now. */
+		ret = tfa9874_set_clocked(dai, false);
+		if (!ret)
+			ret = tfa9874_set_clocked(dai, true);
+		if (!ret)
+			ret = tfa9874_enable_output(dai, true);
+		if (ret)
+			goto powerdown;
+		return 0;
+	}
 	receiver = primary->profile == TFA9874_PROFILE_RECEIVER;
 	if (IS_ENABLED(CONFIG_SND_SOC_QDSP6_ELLIPTIC) && q6elliptic_rx_only(rtd)) {
 		receiver = true;
@@ -917,6 +967,23 @@ static int tfa9874_dai_hw_free(struct snd_pcm_substream *substream, struct snd_s
 
 static int tfa9874_dai_mute(struct snd_soc_dai *dai, int mute, int stream)
 {
+	struct tfa9874 *tfa = snd_soc_dai_get_drvdata(dai);
+
+	/* Let the speaker algorithm ramp down before the amplifier stops. */
+	if (mute && tfa->mono && stream == SNDRV_PCM_STREAM_PLAYBACK &&
+	    tfa->playback_state == TFA9874_OUTPUT_ENABLED) {
+		struct snd_soc_pcm_runtime *rtd;
+
+		for_each_card_rtds(dai->component->card, rtd) {
+			struct snd_soc_dai *cpu = snd_soc_rtd_to_cpu(rtd, 0);
+
+			if (snd_soc_rtd_to_codec(rtd, 0) != dai || !rtd->dai_link->no_pcm)
+				continue;
+			if (!q6afe_nxp_speaker_mute(cpu->dev->parent))
+				msleep(60);
+			break;
+		}
+	}
 	if (mute)
 		return tfa9874_mute_playback(dai, stream);
 
@@ -1116,8 +1183,34 @@ static const struct snd_kcontrol_new tfa9874_controls[] = {
 	},
 };
 
+static const char * const tfa9874_mono_profiles[] = { "speaker" };
+static SOC_ENUM_SINGLE_EXT_DECL(tfa9874_mono_profile_enum, tfa9874_mono_profiles);
+
+static int tfa9874_mono_profile_get(struct snd_kcontrol *kcontrol,
+				    struct snd_ctl_elem_value *value)
+{
+	value->value.enumerated.item[0] = 0;
+	return 0;
+}
+
+static int tfa9874_mono_profile_put(struct snd_kcontrol *kcontrol,
+				    struct snd_ctl_elem_value *value)
+{
+	return value->value.enumerated.item[0] ? -EINVAL : 0;
+}
+
+static const struct snd_kcontrol_new tfa9874_mono_controls[] = {
+	SOC_ENUM_EXT("TFA Profile", tfa9874_mono_profile_enum,
+		     tfa9874_mono_profile_get, tfa9874_mono_profile_put),
+};
+
 static int tfa9874_component_probe(struct snd_soc_component *component)
 {
+	struct tfa9874 *tfa = snd_soc_component_get_drvdata(component);
+
+	if (tfa->mono)
+		return snd_soc_add_component_controls(component, tfa9874_mono_controls,
+						      ARRAY_SIZE(tfa9874_mono_controls));
 	if (to_i2c_client(component->dev)->addr != TFA9874_GUAC_RECEIVER_ADDR)
 		return 0;
 
@@ -1274,6 +1367,7 @@ static int tfa9874_probe(struct i2c_client *client)
 {
 	struct device *dev = &client->dev;
 	bool guacamole = of_device_is_compatible(dev->of_node, "oneplus,guacamole-tfa9874");
+	bool mono = of_device_is_compatible(dev->of_node, "xiaomi,raphael-tfa9874");
 	const struct nvmem_config config = {
 		.dev = dev,
 		.name = dev_name(dev),
@@ -1301,7 +1395,7 @@ static int tfa9874_probe(struct i2c_client *client)
 		ret = tfa9874_identify(client, &revision);
 	if (!ret && IS_ENABLED(CONFIG_NVMEM))
 		ret = PTR_ERR_OR_ZERO(devm_nvmem_register(dev, &config));
-	if (!guacamole || ret == -EPROBE_DEFER)
+	if ((!guacamole && !mono) || ret == -EPROBE_DEFER)
 		return ret;
 
 	if (!ret)
@@ -1319,6 +1413,7 @@ static int tfa9874_probe(struct i2c_client *client)
 	tfa->reset = IS_ERR(reset) ? NULL : reset;
 	tfa->playback_enabled = true;
 	tfa->configured_slot = -1;
+	tfa->mono = mono;
 	mutex_init(&tfa->fw_lock);
 	ret = devm_add_action_or_reset(dev, tfa9874_release_firmware, tfa);
 	if (ret)

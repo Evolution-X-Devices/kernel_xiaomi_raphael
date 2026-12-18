@@ -59,6 +59,16 @@
 #define HAP_GAIN_MAX		0x7fff
 #define HAP_SHORT_LIMIT		5
 
+/*
+ * Android sets the strength of every effect in mV through the name that the
+ * parameter has in the 4.14 driver.  Zero leaves the effects as they are.
+ */
+#undef MODULE_PARAM_PREFIX
+#define MODULE_PARAM_PREFIX	"qti_haptics."
+
+static unsigned int vmax_mv_override;
+module_param(vmax_mv_override, uint, 0664);
+
 struct hap_pattern {
 	u8 samples[HAP_MAX_SAMPLES];
 	u8 brake;
@@ -231,8 +241,13 @@ static int hap_hw_init(struct pm8150b_haptics *hap)
 static int hap_set_voltage(struct pm8150b_haptics *hap, u32 voltage, u16 gain)
 {
 	u32 uv = hap->testing ? hap->rated_voltage : voltage;
+	unsigned int override_mv = READ_ONCE(vmax_mv_override);
 
 	uv = mult_frac(uv, gain, HAP_GAIN_MAX);
+	if (override_mv && uv && !hap->testing)
+		uv = clamp(override_mv, HAP_VMAX_STEP_UV / 1000,
+			   HAP_MAX_VOLTAGE_UV / 1000) * 1000;
+
 	return regmap_update_bits(hap->map, hap->base + HAP_VMAX, HAP_VMAX_MASK,
 				  FIELD_PREP(HAP_VMAX_MASK, uv / HAP_VMAX_STEP_UV));
 }

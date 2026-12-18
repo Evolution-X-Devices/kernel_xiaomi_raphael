@@ -6,9 +6,8 @@
  *
  * The Redmi K20 Pro is an SM8150 handset.  This file describes only what is
  * needed to bring the board up on mainline: storage, USB in peripheral mode,
- * the debug UART and the regulators those depend on.  Everything that needs
- * firmware which cannot be redistributed (GPU, remoteprocs, WLAN, camera) is
- * left disabled so that probing them does not add boot-time timeouts.
+ * the debug UART and the regulators those depend on, plus the GPU, modem, DSPs,
+ * WLAN and Bluetooth with the firmware of the Android vendor and modem images.
  */
 
 /dts-v1/;
@@ -36,6 +35,7 @@
 	qcom,board-id = <0 0>;
 
 	aliases {
+		hsuart0 = &uart13;
 		serial0 = &uart2;
 	};
 
@@ -123,6 +123,20 @@
 		regulator-boot-on;
 
 		vin-supply = <&vph_pwr>;
+	};
+
+	bluetooth-power {
+		compatible = "oneplus,guacamole-btpower";
+		oneplus,uart = <&uart13>;
+		vdd-core-supply = <&vreg_l7a_1p8>;
+		vdd-ldo-supply = <&vreg_l11c_3p3>;
+		vdd-pa-supply = <&vreg_l2c_1p3>;
+	};
+
+	smp2p-sleepstate {
+		compatible = "qcom,sm8150-smp2p-sleepstate";
+		interrupts-extended = <&slpi_sleepstate_in 0 IRQ_TYPE_EDGE_RISING>;
+		qcom,smem-states = <&slpi_sleepstate_out 12>;
 	};
 
 	gpio-keys {
@@ -508,26 +522,6 @@
 	status = "disabled";
 };
 
-&remoteproc_adsp {
-	status = "disabled";
-};
-
-&remoteproc_cdsp {
-	status = "disabled";
-};
-
-&remoteproc_mpss {
-	status = "disabled";
-};
-
-&remoteproc_slpi {
-	status = "disabled";
-};
-
-&wifi {
-	status = "disabled";
-};
-
 &pon_pwrkey {
 	status = "okay";
 };
@@ -588,6 +582,52 @@
 	 * pull-up on the active state; keep that, since the controller
 	 * samples the IRQ line during reset to pick its I2C address.
 	 */
+	qup_uart13_default: qup-uart13-default-state {
+		cts-rx-pins {
+			pins = "gpio43", "gpio46";
+			function = "qup13";
+			drive-strength = <2>;
+			bias-disable;
+		};
+
+		rts-pins {
+			pins = "gpio44";
+			function = "qup13";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+
+		tx-pins {
+			pins = "gpio45";
+			function = "qup13";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+	};
+
+	qup_uart13_sleep: qup-uart13-sleep-state {
+		cts-rx-pins {
+			pins = "gpio43", "gpio46";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
+
+		rts-pins {
+			pins = "gpio44";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+
+		tx-pins {
+			pins = "gpio45";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+	};
+
 	ts_int_reset_default: ts-int-reset-default-state {
 		pins = "gpio122", "gpio54";
 		function = "gpio";
@@ -917,6 +957,70 @@
 		alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
 	};
 
+	/*
+	 * Modem storage shared with rmt_storage, 3 MiB as in the 4.14 tree plus
+	 * a guard page on each side.
+	 */
+	rmtfs_mem: memory@df000000 {
+		compatible = "qcom,rmtfs-mem";
+		reg = <0x0 0xdf000000 0x0 0x302000>;
+		no-map;
+
+		qcom,client-id = <1>;
+		qcom,use-guard-pages;
+		qcom,vmid = <QCOM_SCM_VMID_MSS_MSA>;
+	};
+
+	modem-diag {
+		compatible = "qcom,sm8150-memshare";
+		size = <0x0 0x500000>;
+		alignment = <0x0 0x100000>;
+		alloc-ranges = <0x0 0x80000000 0x0 0x80000000>;
+		no-map;
+	};
+
+	adsp_rpc_remote_heap_mem: adsp-rpc-remote-heap {
+		compatible = "shared-dma-pool";
+		size = <0x0 0x200000>;
+		alignment = <0x0 0x400000>;
+		alloc-ranges = <0x0 0x80000000 0x0 0x80000000>;
+		no-map;
+	};
+
+	/* Reserve everything outside each SLPI bank's 34-bit window. */
+	sdsp_rpc_cb1_iova: sdsp-rpc-cb1-iova {
+		iommu-addresses = <&sdsp_rpc_cb1 0x0 0x0 0x1 0x80000000>,
+				  <&sdsp_rpc_cb1 0x1 0xf8000000 0x2 0x08000000>;
+	};
+
+	sdsp_rpc_cb2_iova: sdsp-rpc-cb2-iova {
+		iommu-addresses = <&sdsp_rpc_cb2 0x0 0x0 0x2 0x80000000>,
+				  <&sdsp_rpc_cb2 0x2 0xf8000000 0x1 0x08000000>;
+	};
+
+	sdsp_rpc_cb3_iova: sdsp-rpc-cb3-iova {
+		iommu-addresses = <&sdsp_rpc_cb3 0x0 0x0 0x3 0x80000000>,
+				  <&sdsp_rpc_cb3 0x3 0xf8000000 0x0 0x08000000>;
+	};
+
+	ipa_wlan_iova: ipa-wlan-iova {
+		iommu-addresses = <&ipa 0x0 0xa0000000 0x0 0x10000000>;
+	};
+
+	ipa_wlan_sram: ipa-wlan-sram@1e60000 {
+		reg = <0x0 0x01e60000 0x0 0x00080000>;
+		iommu-addresses = <&ipa 0x0 0x01e60000 0x0 0x00080000>;
+		no-map;
+	};
+
+	wlan_iova_low: wlan-iova-low {
+		iommu-addresses = <&wifi 0x0 0x0 0x0 0xa0000000>;
+	};
+
+	wlan_iova_high: wlan-iova-high {
+		iommu-addresses = <&wifi 0x0 0xb0000000 0x0 0x50000000>;
+	};
+
 	ramoops@a1600000 {
 		compatible = "ramoops";
 		reg = <0x0 0xa1600000 0x0 0x400000>;
@@ -1103,4 +1207,252 @@
 
 &gpucc {
 	qcom,qmp = <&aoss_qmp>;
+};
+
+/*
+ * Modem, DSPs and what hangs off them. The vendor boots all four through
+ * /dev/subsys_* and /sys/kernel/boot_*, after the modem partition is mounted.
+ */
+&remoteproc_adsp {
+	interrupts-extended = <&intc GIC_SPI 162 IRQ_TYPE_EDGE_RISING>,
+			      <&adsp_smp2p_in 0 IRQ_TYPE_EDGE_RISING>,
+			      <&adsp_smp2p_in 1 IRQ_TYPE_EDGE_RISING>,
+			      <&adsp_smp2p_in 2 IRQ_TYPE_EDGE_RISING>,
+			      <&adsp_smp2p_in 3 IRQ_TYPE_EDGE_RISING>,
+			      <&adsp_smp2p_in 7 IRQ_TYPE_EDGE_RISING>;
+	interrupt-names = "wdog", "fatal", "ready", "handover", "stop-ack",
+			  "shutdown-ack";
+	status = "okay";
+
+	glink-edge {
+		fastrpc {
+			qcom,intents = <100 64>;
+			memory-region = <&adsp_rpc_remote_heap_mem>;
+			qcom,vmids = <QCOM_SCM_VMID_HLOS QCOM_SCM_VMID_MSS_MSA
+				      QCOM_SCM_VMID_SSC_Q6 QCOM_SCM_VMID_ADSP_Q6>;
+
+			compute-cb@3 {
+				dma-coherent;
+			};
+
+			compute-cb@4 {
+				dma-coherent;
+			};
+
+			compute-cb@5 {
+				dma-coherent;
+			};
+		};
+
+		qrtr {
+			qcom,glink-channels = "IPCRTR";
+			qcom,intents = <2048 5>, <8192 3>, <17408 2>;
+		};
+	};
+};
+
+&remoteproc_cdsp {
+	interrupts-extended = <&intc GIC_SPI 578 IRQ_TYPE_EDGE_RISING>,
+			      <&cdsp_smp2p_in 0 IRQ_TYPE_EDGE_RISING>,
+			      <&cdsp_smp2p_in 1 IRQ_TYPE_EDGE_RISING>,
+			      <&cdsp_smp2p_in 2 IRQ_TYPE_EDGE_RISING>,
+			      <&cdsp_smp2p_in 3 IRQ_TYPE_EDGE_RISING>,
+			      <&cdsp_smp2p_in 7 IRQ_TYPE_EDGE_RISING>;
+	interrupt-names = "wdog", "fatal", "ready", "handover", "stop-ack",
+			  "shutdown-ack";
+	interconnects = <&compute_noc MASTER_NPU 0
+			 &compute_noc SLAVE_CDSP_MEM_NOC 0>;
+	status = "okay";
+
+	glink-edge {
+		fastrpc {
+			qcom,intents = <100 64>;
+
+			compute-cb@1 {
+				dma-coherent;
+			};
+
+			compute-cb@2 {
+				dma-coherent;
+			};
+
+			compute-cb@3 {
+				dma-coherent;
+			};
+
+			compute-cb@4 {
+				dma-coherent;
+			};
+
+			compute-cb@5 {
+				dma-coherent;
+			};
+
+			compute-cb@6 {
+				dma-coherent;
+			};
+
+			compute-cb@7 {
+				dma-coherent;
+			};
+
+			compute-cb@8 {
+				dma-coherent;
+			};
+		};
+
+		qrtr {
+			qcom,glink-channels = "IPCRTR";
+			qcom,intents = <2048 5>, <8192 3>, <17408 2>;
+		};
+	};
+};
+
+&remoteproc_mpss {
+	status = "okay";
+
+	glink-edge {
+		qrtr {
+			qcom,glink-channels = "IPCRTR";
+			qcom,intents = <2048 5>, <8192 3>, <17408 2>;
+		};
+	};
+};
+
+&slpi_smp2p {
+	wakeup-source;
+
+	slpi_sleepstate_out: sleepstate-out {
+		qcom,entry-name = "sleepstate";
+		#qcom,smem-state-cells = <1>;
+	};
+
+	slpi_sleepstate_in: sleepstate-in {
+		qcom,entry-name = "sleepstate_see";
+		interrupt-controller;
+		#address-cells = <0>;
+		#interrupt-cells = <2>;
+	};
+};
+
+/* Xiaomi ships one sensor image per device in the modem partition. */
+&remoteproc_slpi {
+	#address-cells = <2>;
+	#size-cells = <2>;
+	dma-ranges;
+	firmware-name = "slpi_rp.mdt";
+	status = "okay";
+
+	glink-edge {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		dma-ranges;
+
+		fastrpc {
+			compatible = "qcom,sm8150-sdsp-fastrpc", "qcom,fastrpc";
+			qcom,intents = <100 64>;
+			#address-cells = <2>;
+			#size-cells = <2>;
+
+			sdsp_rpc_cb1: compute-cb@1 {
+				reg = <0 1 0 0>;
+				memory-region = <&sdsp_rpc_cb1_iova>;
+				dma-coherent;
+			};
+
+			sdsp_rpc_cb2: compute-cb@2 {
+				reg = <0 2 0 0>;
+				memory-region = <&sdsp_rpc_cb2_iova>;
+				dma-coherent;
+			};
+
+			sdsp_rpc_cb3: compute-cb@3 {
+				reg = <0 3 0 0>;
+				memory-region = <&sdsp_rpc_cb3_iova>;
+				qcom,nsessions = <4>;
+				dma-coherent;
+			};
+		};
+
+		qrtr {
+			qcom,glink-channels = "IPCRTR";
+			qcom,intents = <2048 5>, <8192 3>, <17408 2>;
+		};
+	};
+};
+
+&ipa {
+	iommus = <&apps_smmu 0x520 0x0>,
+		 <&apps_smmu 0x521 0x0>,
+		 <&apps_smmu 0x522 0x0>;
+	memory-region = <&ipa_fw_mem>, <&ipa_wlan_iova>, <&ipa_wlan_sram>;
+	qcom,ipa-wdi2;
+	firmware-name = "ipa_fws.elf";
+	status = "okay";
+};
+
+&wlan_mem {
+	/* WLFW is handed this carveout by physical address before host DMA starts. */
+	iommu-addresses = <&wifi 0 0x8bc00000 0 0x180000>;
+};
+
+&wifi {
+	compatible = "qcom,sm8150-icnss", "qcom,icnss";
+
+	/delete-property/ interrupts;
+
+	interrupts-extended = <&intc GIC_SPI 414 IRQ_TYPE_LEVEL_HIGH>,
+			      <&intc GIC_SPI 415 IRQ_TYPE_LEVEL_HIGH>,
+			      <&intc GIC_SPI 416 IRQ_TYPE_LEVEL_HIGH>,
+			      <&intc GIC_SPI 417 IRQ_TYPE_LEVEL_HIGH>,
+			      <&intc GIC_SPI 418 IRQ_TYPE_LEVEL_HIGH>,
+			      <&intc GIC_SPI 419 IRQ_TYPE_LEVEL_HIGH>,
+			      <&intc GIC_SPI 420 IRQ_TYPE_LEVEL_HIGH>,
+			      <&intc GIC_SPI 421 IRQ_TYPE_LEVEL_HIGH>,
+			      <&intc GIC_SPI 422 IRQ_TYPE_LEVEL_HIGH>,
+			      <&intc GIC_SPI 423 IRQ_TYPE_LEVEL_HIGH>,
+			      <&intc GIC_SPI 424 IRQ_TYPE_LEVEL_HIGH>,
+			      <&intc GIC_SPI 425 IRQ_TYPE_LEVEL_HIGH>,
+			      <&wlan_smp2p_in 0 IRQ_TYPE_EDGE_RISING>,
+			      <&wlan_smp2p_in 1 IRQ_TYPE_EDGE_RISING>;
+	interrupt-names = "ce0", "ce1", "ce2", "ce3", "ce4", "ce5", "ce6",
+			  "ce7", "ce8", "ce9", "ce10", "ce11",
+			  "fw-error-fatal", "fw-early-crash";
+
+	memory-region = <&wlan_mem>, <&wlan_iova_low>, <&wlan_iova_high>;
+	qcom,wlan-msa-fixed-region = <&wlan_mem>;
+	qcom,wlan-iova-ranges = <0xa0000000 0x10000000>, <0xb0000000 0x10000>;
+
+	vdd-cx-mx-supply = <&vreg_l1a_0p75>;
+	vdd-1.8-xo-supply = <&vreg_l7a_1p8>;
+	vdd-1.3-rfa-supply = <&vreg_l2c_1p3>;
+	vdd-3.3-ch0-supply = <&vreg_l11c_3p3>;
+	qcom,vdd-3.3-ch0-config = <3104000 3312000>;
+	qcom,ipa = <&ipa>;
+
+	status = "okay";
+};
+
+&{/smp2p-mpss} {
+	wlan_smp2p_in: wlan-modem-to-ap {
+		qcom,entry-name = "wlan";
+		interrupt-controller;
+		#address-cells = <0>;
+		#interrupt-cells = <2>;
+	};
+};
+
+/* The Android Bluetooth HAL owns the raw UART and downloads the firmware. */
+&uart13 {
+	/delete-property/ interrupts;
+	interrupts-extended = <&intc GIC_SPI 585 IRQ_TYPE_LEVEL_HIGH>,
+			      <&tlmm 46 IRQ_TYPE_EDGE_FALLING>;
+	interconnects = <&aggre2_noc MASTER_QUP_2 0 &config_noc SLAVE_QUP_2 0>,
+			<&gem_noc MASTER_AMPSS_M0 0 &config_noc SLAVE_QUP_2 0>;
+	interconnect-names = "qup-core", "qup-config";
+	pinctrl-0 = <&qup_uart13_default>;
+	pinctrl-1 = <&qup_uart13_sleep>;
+	pinctrl-names = "default", "sleep";
+	uart-has-rtscts;
+	status = "okay";
 };

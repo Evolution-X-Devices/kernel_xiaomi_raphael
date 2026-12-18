@@ -263,6 +263,12 @@ static const struct of_dev_auxdata guacamole_smb5_auxdata[] = {
 	{},
 };
 
+static const struct of_dev_auxdata raphael_flash_auxdata[] = {
+	OF_DEV_AUXDATA("qcom,pm8150l-flash-led", 0xd300,
+		       "c440000.qcom,spmi:qcom,pm8150l@5:qcom,leds@d300", NULL),
+	{},
+};
+
 static void pmic_spmi_depopulate(void *data)
 {
 	of_platform_depopulate(data);
@@ -285,6 +291,9 @@ static int pmic_spmi_populate(struct spmi_device *sdev)
 	else if (!strcmp(dev_name(dev), "spmi0-02") &&
 		 of_device_is_compatible(dev->of_node, "qcom,pm8150b"))
 		auxdata = guacamole_smb5_auxdata;
+	else if (!strcmp(dev_name(dev), "spmi0-05") &&
+		 of_device_is_compatible(dev->of_node, "qcom,pm8150l"))
+		auxdata = raphael_flash_auxdata;
 	else
 		return devm_of_platform_populate(dev);
 

@@ -11,6 +11,7 @@
 #include <linux/math64.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/power/qcom_smb5.h>
 #include <linux/power_supply.h>
@@ -196,8 +197,11 @@ static const struct reg_field mvflash_4ch_regs[REG_MAX_COUNT] = {
 	[REG_TORCH_CLAMP]	= REG_FIELD(0xed, 0, 6),
 };
 
+struct qcom_flash_legacy;
+
 struct qcom_flash_data {
 	struct regmap		*regmap;
+	struct qcom_flash_legacy *legacy;
 	struct v4l2_flash	**v4l2_flash;
 	struct power_supply	*battery;
 	const struct qcom_flash_pair *pair;
@@ -228,6 +232,42 @@ struct qcom_flash_led {
 	u8				chan_mask;
 	u8				chan_count;
 	bool				enabled;
+};
+
+#define QCOM_FLASH_LEGACY_TORCHES	2
+
+enum qcom_flash_legacy_kind {
+	QCOM_FLASH_LEGACY_TORCH,	/* Sets the current for the next switch on. */
+	QCOM_FLASH_LEGACY_SWITCH,	/* Switches its torches on and off. */
+	QCOM_FLASH_LEGACY_BOTH,		/* Does both at once. */
+};
+
+static const struct {
+	const char *name;
+	enum qcom_flash_legacy_kind kind;
+	u16 max_ma;
+	u8 mask;
+} qcom_flash_legacy_info[] = {
+	{ "led:torch_0", QCOM_FLASH_LEGACY_TORCH, 500, BIT(0) },
+	{ "led:torch_1", QCOM_FLASH_LEGACY_TORCH, 500, BIT(1) },
+	{ "led:switch_0", QCOM_FLASH_LEGACY_SWITCH, LED_FULL, BIT(0) },
+	{ "led:switch_1", QCOM_FLASH_LEGACY_SWITCH, LED_FULL, BIT(1) },
+	{ "led:switch_2", QCOM_FLASH_LEGACY_SWITCH, LED_FULL, BIT(0) | BIT(1) },
+	{ "flashlight", QCOM_FLASH_LEGACY_BOTH, 500, BIT(0) | BIT(1) },
+};
+
+struct qcom_flash_legacy_led {
+	struct led_classdev		cdev;
+	struct qcom_flash_legacy	*legacy;
+	enum qcom_flash_legacy_kind	kind;
+	u8				mask;
+};
+
+/* The LED names of the 4.14 driver, as Xiaomi's userspace writes to them. */
+struct qcom_flash_legacy {
+	struct qcom_flash_led		*leds[QCOM_FLASH_LEGACY_TORCHES];
+	u32				torch_ma[QCOM_FLASH_LEGACY_TORCHES];
+	struct qcom_flash_legacy_led	nodes[ARRAY_SIZE(qcom_flash_legacy_info)];
 };
 
 static int set_flash_module_en(struct qcom_flash_led *led, bool en)
@@ -696,6 +736,59 @@ static int qcom_flash_led_brightness_set(struct led_classdev *led_cdev,
 	u32 current_ua = brightness * led->max_torch_current_ma * UA_PER_MA / LED_FULL;
 
 	return qcom_flash_set_output(led, TORCH_MODE, SW_STROBE, current_ua, 0);
+}
+
+static int qcom_flash_legacy_set(struct led_classdev *cdev, enum led_brightness brightness)
+{
+	struct qcom_flash_legacy_led *node =
+		container_of(cdev, struct qcom_flash_legacy_led, cdev);
+	struct qcom_flash_legacy *legacy = node->legacy;
+	int i, ret, rc = 0;
+
+	for (i = 0; i < QCOM_FLASH_LEGACY_TORCHES; i++) {
+		struct qcom_flash_led *led = legacy->leds[i];
+		u32 current_ma;
+
+		if (!(node->mask & BIT(i)))
+			continue;
+		if (node->kind != QCOM_FLASH_LEGACY_SWITCH)
+			WRITE_ONCE(legacy->torch_ma[i],
+				   min_t(u32, brightness, led->max_torch_current_ma));
+		if (node->kind == QCOM_FLASH_LEGACY_TORCH)
+			continue;
+
+		current_ma = brightness ? READ_ONCE(legacy->torch_ma[i]) : 0;
+		ret = qcom_flash_set_output(led, TORCH_MODE, SW_STROBE,
+					    current_ma * UA_PER_MA, 0);
+		rc = rc ?: ret;
+	}
+
+	return rc;
+}
+
+static int qcom_flash_register_legacy(struct device *dev, struct qcom_flash_legacy *legacy)
+{
+	int i, rc;
+
+	for (i = 0; i < QCOM_FLASH_LEGACY_TORCHES; i++)
+		if (!legacy->leds[i])
+			return dev_err_probe(dev, -EINVAL, "flash LED %d is missing\n", i);
+
+	for (i = 0; i < ARRAY_SIZE(qcom_flash_legacy_info); i++) {
+		struct qcom_flash_legacy_led *node = &legacy->nodes[i];
+
+		node->legacy = legacy;
+		node->kind = qcom_flash_legacy_info[i].kind;
+		node->mask = qcom_flash_legacy_info[i].mask;
+		node->cdev.name = qcom_flash_legacy_info[i].name;
+		node->cdev.max_brightness = qcom_flash_legacy_info[i].max_ma;
+		node->cdev.brightness_set_blocking = qcom_flash_legacy_set;
+		rc = devm_led_classdev_register(dev, &node->cdev);
+		if (rc)
+			return rc;
+	}
+
+	return 0;
 }
 
 static const struct led_flash_ops qcom_flash_ops = {
@@ -1214,7 +1307,15 @@ static int qcom_flash_led_probe(struct platform_device *pdev)
 		return rc;
 	}
 
-	if (flash_data->battery) {
+	if (flash_data->hw_type == QCOM_MVFLASH_3CH &&
+	    of_machine_is_compatible("xiaomi,raphael")) {
+		flash_data->legacy = devm_kzalloc(dev, sizeof(*flash_data->legacy), GFP_KERNEL);
+		if (!flash_data->legacy)
+			return -ENOMEM;
+	}
+
+	/* Xiaomi sets the same protections as OnePlus. */
+	if (flash_data->battery || flash_data->legacy) {
 		rc = regmap_field_write(flash_data->r_fields[REG_CHAN_EN], 0);
 		if (rc)
 			return rc;
@@ -1270,9 +1371,13 @@ static int qcom_flash_led_probe(struct platform_device *pdev)
 			goto release;
 
 		flash_data->leds_count++;
+		if (flash_data->legacy && led->chan_id[0] < QCOM_FLASH_LEGACY_TORCHES)
+			flash_data->legacy->leds[led->chan_id[0]] = led;
 	}
 
 	rc = regmap_field_write(flash_data->r_fields[REG_TORCH_CLAMP], flash_data->torch_clamp);
+	if (!rc && flash_data->legacy)
+		rc = qcom_flash_register_legacy(dev, flash_data->legacy);
 	if (!rc)
 		return 0;
 

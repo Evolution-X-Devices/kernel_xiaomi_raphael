@@ -50,6 +50,16 @@ config AD525X_DPOT_SPI
 	  To compile this driver as a module, choose M here: the
 	  module will be called ad525x_dpot-spi.
 
+config XIAOMI_POPUP_CAMERA
+	bool "Xiaomi popup camera motor and position sensor"
+	depends on ARCH_QCOM || COMPILE_TEST
+	depends on GPIOLIB && I2C=y && PWM && REGULATOR
+	help
+	  Say Y here for the DRV8846 stepper motor and AK09970 magnetic
+	  sensor that move the popup camera on the Redmi K20 Pro and
+	  Mi 9T Pro. The vendor motor service drives them through
+	  /dev/drv8846_dev and /dev/akm09970.
+
 config DUMMY_IRQ
 	tristate "Dummy IRQ handler"
 	help

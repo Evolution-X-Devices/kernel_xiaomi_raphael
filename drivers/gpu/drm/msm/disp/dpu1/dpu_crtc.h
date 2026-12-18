@@ -177,6 +177,9 @@ struct dpu_crtc {
 	u64 play_count;
 	ktime_t vblank_cb_time;
 	ktime_t vblank_last_cb_time;
+	ktime_t fps_start;
+	unsigned int fps_frames;
+	unsigned int fps_x10;
 	struct device *sde_kdev;
 	struct kernfs_node *vsync_event_sf;
 	bool enabled;

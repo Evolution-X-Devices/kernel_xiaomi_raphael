@@ -1047,11 +1047,11 @@ static int rpmhpd_power_off(struct generic_pm_domain *domain)
 	mutex_lock(&rpmhpd_lock);
 
 	/*
-	 * MPSS is the only MSS consumer on the OnePlus 7. Its first
+	 * MPSS is the only MSS consumer on these phones. Its first
 	 * power-off releases the AP boot vote to modem firmware. Other
 	 * domains can still be waiting for their consumers to probe.
 	 */
-	if (pd == &mss && !pd->state_synced && pd->enabled && oneplus_sm8150_machine())
+	if (pd == &mss && !pd->state_synced && pd->enabled && sm8150_android_machine())
 		pd->state_synced = true;
 
 	ret = rpmhpd_aggregate_corner(pd, 0);

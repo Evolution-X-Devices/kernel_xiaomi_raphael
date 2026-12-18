@@ -1251,7 +1251,7 @@ static int rpmh_rsc_probe(struct platform_device *pdev)
 	init_waitqueue_head(&drv->tcs_wait);
 	bitmap_zero(drv->tcs_in_use, MAX_TCS_NR);
 	/* Firmware may release the trigger before the hardware goes idle. */
-	drv->check_status = oneplus_sm8150_machine() && drv->tcs[ACTIVE_TCS].num_tcs;
+	drv->check_status = sm8150_android_machine() && drv->tcs[ACTIVE_TCS].num_tcs;
 	if (drv->check_status) {
 		drv->orphan_tcs = drv->tcs[ACTIVE_TCS].mask;
 		drv->tcs_in_use[0] = drv->orphan_tcs;

@@ -606,8 +606,8 @@ static int qmp_probe(struct platform_device *pdev)
 	if (ret < 0)
 		goto err_free_mbox;
 
-	/* The OnePlus 7 firmware expects this once at AP boot. */
-	if (oneplus_sm8150_machine()) {
+	/* The SM8150 phone firmware expects this once at AP boot. */
+	if (sm8150_android_machine()) {
 		ret = qmp_send(qmp, "{class: ddr, perfmode: on}");
 		if (ret)
 			dev_warn(&pdev->dev, "DDR performance mode request failed: %d\n", ret);

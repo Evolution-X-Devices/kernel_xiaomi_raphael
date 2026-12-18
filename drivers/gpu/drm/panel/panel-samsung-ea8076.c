@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * DRM panel driver for the Samsung EA8076 AMOLED panel (1080x2340)
- * found on the Xiaomi Redmi K20 Pro (raphael).
+ * found on the Xiaomi Redmi K20 Pro (raphael), and for the Visionox R66456
+ * that some of the phones have in its place.
  *
  * The panel is a command mode AMOLED driven over a 4-lane MIPI-DSI
  * link; the DPU paces transfers on the panel's TE signal in hardware.
@@ -52,18 +53,24 @@
 #define EA8076_CTRL_DOZE_LOW	0x23
 #define EA8076_CTRL_HBM		0xe0
 
+/* Visionox R66456 */
+#define R66456_PROTECT		0xb0
+#define R66456_LOW_POWER	0x88
+
 /* Below this level the panel dims with PWM, at and above it with ELVSS. */
 #define EA8076_DC_LEVEL		420
 
 /*
  * Stock raphael ships two EA8076 configurations that share every command but
  * the oscillator trim, and pulse VSYNC for a different number of lines. The
- * bootloader names the fitted one on the command line.
+ * bootloader names the fitted one on the command line, or the Visionox panel,
+ * which has commands of its own.
  */
 struct ea8076_variant {
 	const char *bootloader_name;
 	const struct drm_display_mode *mode;
 	u8 osc;
+	bool visionox;
 };
 
 struct ea8076 {
@@ -124,6 +131,14 @@ static const struct ea8076_dim ea8076_fod_dim[] = {
 	{ 1780, 45 }, { 1869, 41 }, { 1958, 35 }, { 2047, 31 },
 };
 
+static const struct ea8076_dim r66456_fod_dim[] = {
+	{ 0, 255 }, { 4, 235 }, { 8, 234 }, { 12, 233 }, { 13, 232 },
+	{ 20, 229 }, { 24, 227 }, { 30, 224 }, { 68, 208 }, { 133, 192 },
+	{ 218, 176 }, { 328, 160 }, { 486, 144 }, { 642, 128 }, { 832, 112 },
+	{ 1043, 96 }, { 1267, 80 }, { 1500, 64 }, { 1770, 48 }, { 2000, 36 },
+	{ 2047, 33 },
+};
+
 /* The same for brightness levels shown at EA8076_DC_LEVEL. */
 static const struct ea8076_dim ea8076_dc_dim[] = {
 	{ 1, 205 }, { 23, 191 }, { 45, 164 }, { 67, 145 }, { 89, 130 },
@@ -166,6 +181,11 @@ static const u8 ea8076_c0[] = {
 static inline struct ea8076 *to_ea8076(struct drm_panel *panel)
 {
 	return container_of(panel, struct ea8076, panel);
+}
+
+static bool ea8076_is_visionox(const struct ea8076 *ctx)
+{
+	return ctx->variant && ctx->variant->visionox;
 }
 
 static u8 ea8076_dim_alpha(const struct ea8076_dim *lut, int count, u16 level)
@@ -322,6 +342,39 @@ static int ea8076_raphael_on(struct ea8076 *ctx)
 	return dsi_ctx.accum_err;
 }
 
+static int r66456_on(struct ea8076 *ctx)
+{
+	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
+
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, R66456_PROTECT, 0x00);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xbb, 0x59, 0xff, 0xff, 0xff,
+				     0xef, 0xcf, 0xab, 0x87, 0x63, 0x3f, 0x4a,
+				     0x48, 0x46, 0x44, 0x42, 0x40, 0x3e, 0x3c,
+				     0x3a, 0x64, 0x00, 0xff, 0xff, 0xff, 0xff,
+				     0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00,
+				     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				     0x02, 0x02, 0x42, 0x00);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xd4, 0x00, 0x8d);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xfa, 0x0f);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, R66456_PROTECT, 0x80);
+
+	/* NVM load control */
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xe6, 0x00);
+
+	mipi_dsi_dcs_set_tear_on_multi(&dsi_ctx, MIPI_DSI_DCS_TEAR_MODE_VBLANK);
+	mipi_dsi_dcs_set_column_address_multi(&dsi_ctx, 0x0000, 0x0437);
+	mipi_dsi_dcs_set_page_address_multi(&dsi_ctx, 0x0000, 0x0923);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_WRITE_CONTROL_DISPLAY,
+				     EA8076_CTRL_NORMAL);
+	mipi_dsi_dcs_set_display_brightness_multi(&dsi_ctx, 0x0000);
+
+	mipi_dsi_dcs_exit_sleep_mode_multi(&dsi_ctx);
+	mipi_dsi_msleep(&dsi_ctx, 110);
+	mipi_dsi_dcs_set_display_on_multi(&dsi_ctx);
+
+	return dsi_ctx.accum_err;
+}
+
 static int ea8076_write_level(struct ea8076 *ctx, u16 level)
 {
 	struct mipi_dsi_device *dsi = ctx->dsi;
@@ -342,7 +395,11 @@ static int ea8076_write_hbm(struct ea8076 *ctx, bool enable)
 
 	lockdep_assert_held(&ctx->lock);
 	ctx->dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
-	if (enable) {
+	if (enable && ea8076_is_visionox(ctx)) {
+		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, R66456_LOW_POWER, 0x00);
+		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_WRITE_CONTROL_DISPLAY,
+					     EA8076_CTRL_HBM);
+	} else if (enable) {
 		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MCS_PASSWD1, 0x5a, 0x5a);
 		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MCS_ADDR_SHIFT, 0x03);
 		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MCS_UNKNOWN_B7, 0xc9);
@@ -364,6 +421,18 @@ static int ea8076_write_doze(struct ea8076 *ctx)
 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
 
 	lockdep_assert_held(&ctx->lock);
+	if (ea8076_is_visionox(ctx)) {
+		if (ctx->doze_high)
+			mipi_dsi_dcs_write_seq_multi(&dsi_ctx,
+						     MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
+						     0x00, 0xff);
+		else
+			mipi_dsi_dcs_write_seq_multi(&dsi_ctx,
+						     MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
+						     0x00, 0x00);
+		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, R66456_LOW_POWER, 0x01);
+		return dsi_ctx.accum_err;
+	}
 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MCS_PASSWD1, 0x5a, 0x5a);
 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xd4, 0x8b);
 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MCS_ADDR_SHIFT, 0xa5);
@@ -387,6 +456,11 @@ static int ea8076_leave_doze(struct ea8076 *ctx)
 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
 
 	lockdep_assert_held(&ctx->lock);
+	if (ea8076_is_visionox(ctx)) {
+		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, R66456_LOW_POWER, 0x00);
+		/* Doze used the brightness register for its own level. */
+		return dsi_ctx.accum_err ?: ea8076_write_level(ctx, ctx->brightness);
+	}
 	mipi_dsi_dcs_set_display_off_multi(&dsi_ctx);
 	mipi_dsi_msleep(&dsi_ctx, 16);
 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_WRITE_CONTROL_DISPLAY,
@@ -418,6 +492,9 @@ static int ea8076_fod_alpha(void *data, enum msm_dpu_fingerprint_scene scene)
 	struct ea8076 *ctx = data;
 
 	guard(mutex)(&ctx->lock);
+	if (ea8076_is_visionox(ctx))
+		return ea8076_dim_alpha(r66456_fod_dim, ARRAY_SIZE(r66456_fod_dim),
+					ctx->brightness);
 	return ea8076_dim_alpha(ea8076_fod_dim, ARRAY_SIZE(ea8076_fod_dim),
 				ctx->brightness);
 }
@@ -478,6 +555,9 @@ static const struct msm_dpu_fingerprint_panel_ops ea8076_fod_ops = {
 static bool ea8076_dc_wanted(struct ea8076 *ctx)
 {
 	lockdep_assert_held(&ctx->lock);
+	/* The Visionox panel has no table for it. */
+	if (ea8076_is_visionox(ctx))
+		return false;
 	return ctx->dc_dim && ctx->connector && ctx->prepared && !ctx->doze &&
 	       !ctx->hbm && !ctx->fod_hbm && ctx->brightness &&
 	       ctx->brightness < EA8076_DC_LEVEL;
@@ -814,7 +894,10 @@ static int ea8076_prepare(struct drm_panel *panel)
 
 	ea8076_reset(ctx);
 
-	ret = ctx->variant ? ea8076_raphael_on(ctx) : ea8076_on(ctx);
+	if (ea8076_is_visionox(ctx))
+		ret = r66456_on(ctx);
+	else
+		ret = ctx->variant ? ea8076_raphael_on(ctx) : ea8076_on(ctx);
 	if (ret < 0) {
 		gpiod_set_value_cansleep(ctx->reset_gpio, 1);
 		regulator_bulk_disable(ARRAY_SIZE(ea8076_supplies), ctx->supplies);
@@ -881,6 +964,7 @@ static const struct drm_display_mode ea8076_global_mode = {
 static const struct ea8076_variant ea8076_variants[] = {
 	{ "dsi_ss_fhd_ea8076_global_cmd_display", &ea8076_global_mode, 0x11 },
 	{ "dsi_ss_fhd_ea8076_cmd_display", &ea8076_mode, 0x0f },
+	{ "dsi_visionox_fhd_r66456_f11_cmd_display", &ea8076_mode, .visionox = true },
 };
 
 static const struct ea8076_variant *ea8076_find_variant(void)
@@ -922,6 +1006,9 @@ static int ea8076_bl_update_status(struct backlight_device *bl)
 	guard(mutex)(&ctx->lock);
 	ctx->brightness = backlight_get_brightness(bl);
 	if (!ctx->prepared)
+		return 0;
+	/* Applied when it leaves doze. */
+	if (ctx->doze && ea8076_is_visionox(ctx))
 		return 0;
 
 	if (ctx->dc_active || ea8076_dc_wanted(ctx))

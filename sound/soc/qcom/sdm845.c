@@ -1412,7 +1412,7 @@ static int sdm845_dai_init(struct snd_soc_pcm_runtime *rtd)
 		}
 	}
 
-	if (!pdata->jack_setup && oneplus_op7_pro_machine()) {
+	if (!pdata->jack_setup && sdm845_is_oneplus_card(card)) {
 		rval = oneplus_setup_jacks(card, pdata);
 		if (rval)
 			return rval;

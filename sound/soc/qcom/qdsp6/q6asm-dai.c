@@ -2592,7 +2592,7 @@ static int q6asm_dai_probe(struct platform_device *pdev)
 
 	pdata->dma_dev = dev;
 	pdata->sid = -1;
-	if (oneplus_sm8150_machine()) {
+	if (sm8150_android_machine()) {
 		pdata->legacy_app = devm_kzalloc(dev, sizeof(*pdata->legacy_app), GFP_KERNEL);
 		if (!pdata->legacy_app)
 			return -ENOMEM;

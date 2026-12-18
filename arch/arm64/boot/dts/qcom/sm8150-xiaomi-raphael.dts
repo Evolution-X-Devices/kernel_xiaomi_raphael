@@ -700,6 +700,20 @@
 		output-high;
 	};
 
+	nfc_irq_default: nfc-irq-default-state {
+		pins = "gpio47";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	nfc_control_default: nfc-control-default-state {
+		pins = "gpio48", "gpio103", "gpio113";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
 	/*
 	 * The panel's TE signal, wired to the display subsystem's vsync
 	 * input on TLMM 8.  The DPU paces command mode transfers on it in
@@ -779,6 +793,28 @@
 		vdd-supply = <&vreg_l8c_1p8>;
 		pinctrl-0 = <&popup_sensor_default>;
 		pinctrl-names = "default";
+	};
+};
+
+/*
+ * NFC controller with an embedded secure element. Models for India do not
+ * have it, which the driver finds out by itself.
+ */
+&i2c9 {
+	clock-frequency = <400000>;
+	status = "okay";
+
+	nfc@28 {
+		compatible = "nxp,sn100u";
+		reg = <0x28>;
+		interrupts-extended = <&tlmm 47 IRQ_TYPE_EDGE_RISING>;
+		irq-gpios = <&tlmm 47 GPIO_ACTIVE_HIGH>;
+		enable-gpios = <&tlmm 103 GPIO_ACTIVE_HIGH>;
+		firmware-gpios = <&tlmm 48 GPIO_ACTIVE_HIGH>;
+		clock-request-gpios = <&tlmm 113 GPIO_ACTIVE_HIGH>;
+		pinctrl-0 = <&nfc_irq_default>, <&nfc_control_default>;
+		pinctrl-names = "default";
+		wakeup-source;
 	};
 };
 

@@ -2135,7 +2135,7 @@ static struct platform_driver qnoc_driver = {
 
 static int __init qnoc_driver_init(void)
 {
-	if (oneplus_sm8150_machine()) {
+	if (sm8150_android_machine()) {
 		struct device_node *a1 __free(device_node) =
 			of_find_compatible_node(NULL, NULL, "qcom,sm8150-aggre1-noc");
 		struct device_node *compute __free(device_node) =

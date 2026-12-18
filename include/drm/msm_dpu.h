@@ -46,7 +46,14 @@ enum msm_dpu_fingerprint_scene {
 	MSM_DPU_FINGERPRINT_DOZE,
 };
 
+/*
+ * Xiaomi's composer marks the pressed fingerprint layer in its zpos instead of
+ * sending requests. Panels with follow_layer dim for as long as it is shown.
+ */
+#define MSM_DPU_ZPOS_FINGERPRINT	0x20000000U
+
 struct msm_dpu_fingerprint_panel_ops {
+	bool follow_layer;
 	int (*read_dim_alpha)(void *data, enum msm_dpu_fingerprint_scene scene);
 	int (*set_hbm)(void *data, enum msm_dpu_fingerprint_scene scene, bool enable);
 	void (*report_ready)(void *data, bool ready);

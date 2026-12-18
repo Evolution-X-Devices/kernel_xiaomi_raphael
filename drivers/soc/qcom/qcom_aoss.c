@@ -591,7 +591,7 @@ static int qmp_probe(struct platform_device *pdev)
 	}
 
 	/* GPU CX waits for a QMP reply during noirq resume. */
-	if (oneplus_sm8150_machine())
+	if (sm8150_android_machine())
 		irqflags = IRQF_NO_SUSPEND;
 
 	irq = platform_get_irq(pdev, 0);

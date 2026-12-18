@@ -752,4 +752,34 @@ int goodix_fwu_module_register(void);
 void goodix_fwu_module_unregister(void);
 #endif
 
+int goodix_ts_suspend(struct goodix_ts_core *core_data);
+int goodix_ts_resume(struct goodix_ts_core *core_data);
+
+#ifdef CONFIG_TOUCHSCREEN_GOODIX_GTX8_RAPHAEL
+int goodix_raphael_init(struct goodix_ts_core *core);
+void goodix_raphael_exit(struct goodix_ts_core *core);
+bool goodix_raphael_pm(bool suspend);
+bool goodix_raphael_keep_finger(void);
+void goodix_raphael_touch(const struct goodix_touch_data *touch);
+#else
+static inline int goodix_raphael_init(struct goodix_ts_core *core)
+{
+	return 0;
+}
+
+static inline void goodix_raphael_exit(struct goodix_ts_core *core) {}
+
+static inline bool goodix_raphael_pm(bool suspend)
+{
+	return false;
+}
+
+static inline bool goodix_raphael_keep_finger(void)
+{
+	return false;
+}
+
+static inline void goodix_raphael_touch(const struct goodix_touch_data *touch) {}
+#endif
+
 #endif

@@ -60,6 +60,15 @@ config NFC_VIRTUAL_NCI
 
 	  If unsure, say N.
 
+config NFC_NXP_SN100
+	bool "NXP SN100 NFC with the Android HAL interface"
+	depends on I2C=y && GPIOLIB && OF
+	help
+	  Provide /dev/nq-nci for the Android NFC HAL of phones with an NXP
+	  SN100 controller, such as the Xiaomi Redmi K20 Pro. Userspace
+	  implements the NFC protocol and shares the device with the embedded
+	  secure element. This is independent of the kernel NFC stack.
+
 source "drivers/nfc/fdp/Kconfig"
 source "drivers/nfc/pn544/Kconfig"
 source "drivers/nfc/pn533/Kconfig"

@@ -876,7 +876,7 @@ static int bwmon_add_devfreq(struct icc_bwmon *bwmon)
 	int ret;
 
 	if (!IS_ENABLED(CONFIG_DEVFREQ_GOV_QCOM_BW_HWMON) ||
-	    !oneplus_sm8150_machine())
+	    !sm8150_android_machine())
 		return 0;
 
 	ddr = bwmon->power_gated ||
@@ -1019,7 +1019,7 @@ static int bwmon_select_revision(struct device *dev)
 	u32 mask;
 	int rev;
 
-	if (!IS_ENABLED(CONFIG_ARCH_QCOM) || !oneplus_sm8150_machine())
+	if (!IS_ENABLED(CONFIG_ARCH_QCOM) || !sm8150_android_machine())
 		return 0;
 
 	/* Earlier OnePlus trees contain only the second revision's OPPs. */
@@ -1055,7 +1055,7 @@ static int bwmon_probe(struct platform_device *pdev)
 	if (bwmon->power_gated && (!IS_BUILTIN(CONFIG_QCOM_SM8150_NPU) ||
 				   !IS_BUILTIN(CONFIG_QCOM_ICC_BWMON) ||
 				   !IS_ENABLED(CONFIG_DEVFREQ_GOV_QCOM_BW_HWMON) ||
-				   !oneplus_sm8150_machine()))
+				   !sm8150_android_machine()))
 		return -ENODEV;
 
 	ret = bwmon_init_regmap(pdev, bwmon);

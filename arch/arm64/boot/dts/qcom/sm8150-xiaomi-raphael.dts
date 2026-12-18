@@ -125,7 +125,7 @@
 		vin-supply = <&vph_pwr>;
 	};
 
-	bluetooth-power {
+	bluetooth_power: bluetooth-power {
 		compatible = "oneplus,guacamole-btpower";
 		oneplus,uart = <&uart13>;
 		vdd-core-supply = <&vreg_l7a_1p8>;
@@ -1614,3 +1614,5 @@
 		};
 	};
 };
+
+#include "sm8150-xiaomi-raphael-audio.dtsi"

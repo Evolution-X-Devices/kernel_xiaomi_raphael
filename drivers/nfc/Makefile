@@ -19,3 +19,4 @@ obj-$(CONFIG_NFC_S3FWRN5)	+= s3fwrn5/
 obj-$(CONFIG_NFC_ST95HF)	+= st95hf/
 obj-$(CONFIG_NFC_VIRTUAL_NCI)	+= virtual_ncidev.o
 obj-$(CONFIG_NFC_NXP_PN8XT)	+= nxp-pn8xt/
+obj-$(CONFIG_NFC_NXP_SN100)	+= nxp-sn100.o

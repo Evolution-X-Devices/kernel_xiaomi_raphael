@@ -103,7 +103,7 @@ static int qcom_pmic_typec_probe(struct platform_device *pdev)
 		return -EINVAL;
 
 	tcpm->tcpc.android_dual_role =
-		oneplus_sm8150_machine() &&
+		sm8150_android_machine() &&
 		of_device_is_compatible(tcpm->dev->of_node, "qcom,pm8150b-typec");
 	tcpm->tcpc.internal_psy = tcpm->tcpc.android_dual_role;
 

@@ -530,4 +530,14 @@ config LOONGSON2_THERMAL
 	  is higher than the high temperature threshold or lower than the low
 	  temperature threshold, the interrupt will occur.
 
+config XIAOMI_THERMAL_MESSAGE
+	bool "thermal_message files for Xiaomi's thermal service"
+	depends on CPU_FREQ && DRM_PANEL_SAMSUNG_EA8076=y
+	help
+	  Provide /sys/class/thermal/thermal_message on the Redmi K20 Pro.
+	  Xiaomi's mi_thermald and the thermal profiles of Android ROMs for
+	  the phone use it to choose a profile and to limit the CPUs.
+
+	  If unsure, say N.
+
 endif

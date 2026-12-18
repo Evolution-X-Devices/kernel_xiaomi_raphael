@@ -910,7 +910,7 @@ unbind:
 	kfree(pos);
 }
 
-static const struct class thermal_class = {
+const struct class thermal_class = {
 	.name = "thermal",
 };
 static bool thermal_class_unavailable __ro_after_init = true;

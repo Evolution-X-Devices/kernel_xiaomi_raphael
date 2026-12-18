@@ -70,7 +70,7 @@ static int __init cnss_prealloc_init(void)
 {
 	unsigned int i;
 
-	if (!oneplus_sm8150_machine())
+	if (!sm8150_android_machine())
 		return 0;
 
 	/* The built-in WLAN driver retains its reserve across modem restarts. */

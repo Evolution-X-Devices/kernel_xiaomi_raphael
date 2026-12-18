@@ -284,7 +284,7 @@ static int icnss_wlan_modem_node(struct device *dev, u32 *node)
 	struct sockaddr_qrtr peer;
 	int ret = -ENOTCONN;
 
-	if (!oneplus_sm8150_machine() ||
+	if (!sm8150_android_machine() ||
 	    !of_device_is_compatible(dev->of_node, "qcom,sm8150-icnss"))
 		return -EOPNOTSUPP;
 	if (!priv || !test_bit(ICNSS_WLFW_CONNECTED, &priv->state) ||

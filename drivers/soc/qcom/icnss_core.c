@@ -460,7 +460,7 @@ static int icnss_hw_power_on(struct icnss_priv *priv)
 	}
 
 	set_bit(ICNSS_POWER_ON, &priv->state);
-	if (oneplus_sm8150_machine())
+	if (sm8150_android_machine())
 		DO_ONCE_LITE(icnss_trace_power, priv);
 	return 0;
 }
@@ -493,7 +493,7 @@ static void icnss_trace_mpss_reason(const char *phase)
 	const char *reason;
 	size_t len;
 
-	if (!oneplus_sm8150_machine())
+	if (!sm8150_android_machine())
 		return;
 
 	reason = qcom_smem_get(QCOM_SMEM_HOST_ANY, ICNSS_MPSS_CRASH_REASON, &len);
@@ -730,7 +730,7 @@ static int icnss_driver_event_server_arrive(struct icnss_priv *priv,
 	if (ret < 0)
 		goto err_setup_msa;
 
-	if (watch_boot && oneplus_sm8150_machine())
+	if (watch_boot && sm8150_android_machine())
 		schedule_delayed_work(&priv->boot_watch, 0);
 
 	ramoops_boot_progress("WLFW accepted MSA_READY\n");
@@ -1861,7 +1861,7 @@ static void icnss_sysfs_create(struct icnss_priv *priv)
 {
 	int ret;
 
-	if (oneplus_sm8150_machine()) {
+	if (sm8150_android_machine()) {
 		ret = device_create_file(&priv->pdev->dev, &dev_attr_cnss_version_information);
 		if (ret)
 			pr_err("unable to create firmware version file: %d\n", ret);
@@ -1887,7 +1887,7 @@ static void icnss_sysfs_create(struct icnss_priv *priv)
 
 static void icnss_sysfs_destroy(struct icnss_priv *priv)
 {
-	if (oneplus_sm8150_machine())
+	if (sm8150_android_machine())
 		device_remove_file(&priv->pdev->dev, &dev_attr_cnss_version_information);
 
 	if (priv->icnss_kobject) {
@@ -1907,7 +1907,7 @@ static int icnss_probe(struct platform_device *pdev)
 	static_assert(sizeof(priv->clks) == sizeof(icnss_clk_descs));
 
 	if (IS_ENABLED(CONFIG_ONEPLUS_BOOT_MODE) &&
-	    oneplus_sm8150_machine() &&
+	    sm8150_android_machine() &&
 	    get_second_board_absent() == 1)
 		return dev_err_probe(dev, -ENODEV, "RF daughterboard absent\n");
 
@@ -1929,7 +1929,7 @@ static int icnss_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	priv->pdev = pdev;
-	if (watch_boot && oneplus_sm8150_machine()) {
+	if (watch_boot && sm8150_android_machine()) {
 		ret = devm_delayed_work_autocancel(dev, &priv->boot_watch, icnss_watch_boot);
 		if (ret)
 			return ret;

@@ -978,7 +978,7 @@ static int ufs_qcom_icc_set_bw(struct ufs_qcom_host *host, enum ufs_qcom_bw_mode
 	int ret;
 
 	if (gear <= UFS_HS_G4 && of_device_is_compatible(dev->of_node, "qcom,sm8150-ufshc") &&
-	    oneplus_sm8150_machine()) {
+	    sm8150_android_machine()) {
 		/* SM8150 raises the memory and configuration buses with average votes. */
 		mem_avg = bw->mem_bw;
 		cfg_avg = mode == MODE_MAX ? 307200 : bw->cfg_bw;
@@ -1112,7 +1112,7 @@ static int ufs_qcom_pwr_change_notify(struct ufs_hba *hba,
 		ufs_qcom_icc_update_bw(host);
 
 		/* Downstream PHY tuning depends on the UFS host revision. */
-		if (system_state < SYSTEM_RUNNING && oneplus_sm8150_machine() &&
+		if (system_state < SYSTEM_RUNNING && sm8150_android_machine() &&
 		    of_device_is_compatible(hba->dev->of_node, "qcom,sm8150-ufshc"))
 			dev_info(hba->dev, "host %u.%u.%u gear %u/%u lanes %u/%u rate %u\n",
 				 host->hw_ver.major, host->hw_ver.minor, host->hw_ver.step,
@@ -1752,7 +1752,7 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	if (err)
 		goto out_variant_clear;
 
-	if (oneplus_sm8150_machine() &&
+	if (sm8150_android_machine() &&
 	    of_device_is_compatible(dev->of_node, "qcom,sm8150-ufshc")) {
 		union phy_configure_opts opts = { .ufs = host->hw_ver };
 

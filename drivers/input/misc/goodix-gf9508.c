@@ -113,6 +113,7 @@ struct gf9508 {
 	bool irq_enabled;
 	bool wake_enabled;
 	bool panel_nb_registered;
+	bool irq_in_panel_off;
 	struct fwnode_handle *panel_fwnode;
 	struct drm_panel_follower panel_follower;
 	struct notifier_block panel_notifier;
@@ -534,7 +535,8 @@ static void gf9508_sync_irq(struct gf9508 *sensor)
 
 	lockdep_assert_held(&sensor->lock);
 	want = sensor->hal_irq_enabled && READ_ONCE(sensor->powered) &&
-	       READ_ONCE(sensor->panel_state) != MSM_DPU_PANEL_OFF;
+	       (sensor->irq_in_panel_off ||
+		READ_ONCE(sensor->panel_state) != MSM_DPU_PANEL_OFF);
 	gf9508_irq_enable(sensor, want);
 }
 
@@ -962,6 +964,7 @@ static int gf9508_probe(struct platform_device *pdev)
 {
 	struct netlink_kernel_cfg cfg = { .input = gf9508_netlink_recv };
 	struct device *dev = &pdev->dev;
+	bool raphael = device_is_compatible(dev, "xiaomi,raphael-fingerprint");
 	struct gf9508 *sensor;
 	int ret;
 
@@ -1022,7 +1025,8 @@ static int gf9508_probe(struct platform_device *pdev)
 	if (!sensor->input)
 		return -ENOMEM;
 
-	sensor->input->name = "gf_input";
+	/* The keylayout and IDC files are looked up by this name. */
+	sensor->input->name = raphael ? "uinput-goodix" : "gf_input";
 	input_set_capability(sensor->input, EV_KEY, KEY_HOME);
 	input_set_capability(sensor->input, EV_KEY, KEY_MENU);
 	input_set_capability(sensor->input, EV_KEY, KEY_BACK);
@@ -1044,9 +1048,13 @@ static int gf9508_probe(struct platform_device *pdev)
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to register input device\n");
 
-	ret = gf9508_setup_soc_compat(sensor);
-	if (ret)
-		return ret;
+	/* Xiaomi's HAL keeps the sensor armed while the screen is off. */
+	sensor->irq_in_panel_off = raphael;
+	if (!raphael) {
+		ret = gf9508_setup_soc_compat(sensor);
+		if (ret)
+			return ret;
+	}
 
 	sensor->panel_state = samsung_oneplus_panel_get_power_state();
 	sensor->screen_on = sensor->panel_state == MSM_DPU_PANEL_ON;
@@ -1102,7 +1110,8 @@ static int gf9508_probe(struct platform_device *pdev)
 		.fops = &gf9508_fops,
 		.parent = dev,
 	};
-	if (get_boot_mode() != MSM_BOOT_MODE__FACTORY) {
+	if (!IS_ENABLED(CONFIG_ONEPLUS_BOOT_MODE) ||
+	    get_boot_mode() != MSM_BOOT_MODE__FACTORY) {
 		guard(mutex)(&sensor->lock);
 		gf9508_set_power(sensor, true);
 	}
@@ -1135,6 +1144,7 @@ static void gf9508_remove(struct platform_device *pdev)
 
 static const struct of_device_id gf9508_of_match[] = {
 	{ .compatible = "goodix,gf9508" },
+	{ .compatible = "xiaomi,raphael-fingerprint" },
 	{ .compatible = "" }
 };
 

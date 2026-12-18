@@ -15,7 +15,9 @@ description: |
 
 properties:
   compatible:
-    const: goodix,gf9508
+    enum:
+      - goodix,gf9508
+      - xiaomi,raphael-fingerprint
 
   interrupts:
     maxItems: 1

@@ -125,6 +125,16 @@
 		vin-supply = <&vph_pwr>;
 	};
 
+	/* The 4.14 tree keeps this boost converter on and lists no user for it. */
+	vdd_boost: regulator-vdd-boost {
+		compatible = "regulator-fixed";
+		regulator-name = "vdd_boost";
+		gpio = <&pm8150b_gpios 5 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <4000>;
+		regulator-always-on;
+	};
+
 	bluetooth_power: bluetooth-power {
 		compatible = "oneplus,guacamole-btpower";
 		oneplus,uart = <&uart13>;

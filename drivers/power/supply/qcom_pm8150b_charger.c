@@ -28,6 +28,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/pm_wakeup.h>
 #include <linux/power_supply.h>
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
@@ -214,6 +215,13 @@
  * window can hand back a stale word.  Two in a row is a real reading.
  */
 #define TEMP_BAD_SAMPLES		2
+
+/*
+ * Without a recent temperature the JEITA table can't be applied. Charge at a
+ * USB port's pace for a short while, then hold off until a sample lands.
+ */
+#define TEMP_STALE_MS			60000
+#define TEMP_UNKNOWN_FCC_UA		500000
 
 /*
  * The battery profile's charge tables are consulted against the battery
@@ -404,6 +412,7 @@ struct pm8150b_chg {
 	int			capacity;
 	int			temp_deci;
 	bool			temp_valid;
+	unsigned long		temp_jiff;	/* time of the last good sample */
 	int			temp_bad;	/* out-of-range samples in a row */
 	bool			charge_allowed;
 	int			current_ua;
@@ -1420,11 +1429,14 @@ static bool chg_update_limits(struct pm8150b_chg *chg)
 	fcc_ua = chg_cp_converting(chg) && chg->cp_fcc_ua ? chg->cp_fcc_ua
 							  : chg->fcc_ua;
 
-	if (!chg_table_lookup(&chg->jeita_fcc, chg->temp_deci,
-			      JEITA_HYST_DECI_C, &val))
+	if (!chg->temp_valid)
+		fcc_ua = min_t(unsigned int, fcc_ua, TEMP_UNKNOWN_FCC_UA);
+	else if (!chg_table_lookup(&chg->jeita_fcc, chg->temp_deci,
+				   JEITA_HYST_DECI_C, &val))
 		fcc_ua = min_t(unsigned int, fcc_ua, val);
 
-	if (!chg_table_lookup(&chg->jeita_fv, chg->temp_deci,
+	if (chg->temp_valid &&
+	    !chg_table_lookup(&chg->jeita_fv, chg->temp_deci,
 			      JEITA_HYST_DECI_C, &val))
 		fv_uv = min_t(unsigned int, fv_uv, val);
 
@@ -1906,6 +1918,11 @@ static void chg_status_work(struct work_struct *work)
 			cancel_delayed_work_sync(&chg->qc3_work);
 			chg->qc3_pulses = 0;
 		}
+		/* The temperature is only watched while the system is up. */
+		if (present)
+			pm_stay_awake(chg->dev);
+		else
+			pm_relax(chg->dev);
 		chg->usb_present = present;
 		changed = true;
 	}
@@ -1928,9 +1945,18 @@ static void chg_status_work(struct work_struct *work)
 		changed = true;
 	}
 
-	if (!fg_read_temp(chg, &temp) && temp != chg->temp_deci) {
-		chg->temp_deci = temp;
-		chg->temp_valid = true;
+	if (!fg_read_temp(chg, &temp)) {
+		if (!chg->temp_valid || temp != chg->temp_deci) {
+			chg->temp_deci = temp;
+			chg->temp_valid = true;
+			changed = true;
+		}
+		chg->temp_jiff = jiffies;
+	} else if (chg->temp_valid &&
+		   time_after(jiffies, chg->temp_jiff +
+			      msecs_to_jiffies(TEMP_STALE_MS))) {
+		dev_warn(chg->dev, "battery temperature is stale\n");
+		chg->temp_valid = false;
 		changed = true;
 	}
 
@@ -1958,16 +1984,22 @@ static void chg_status_work(struct work_struct *work)
 		} else if (++chg->temp_bad >= TEMP_BAD_SAMPLES) {
 			allow = false;
 		}
+	} else {
+		if (chg_update_limits(chg))
+			changed = true;
+		if (time_after(jiffies, chg->temp_jiff +
+			       msecs_to_jiffies(TEMP_STALE_MS)))
+			allow = false;
+	}
 
-		if (allow != chg->charge_allowed) {
-			if (chg_enable(chg, allow)) {
-				/* Leave the flag alone so this is retried. */
-				dev_warn(chg->dev, "failed to %s charging\n",
-					 allow ? "resume" : "hold off");
-			} else {
-				chg->charge_allowed = allow;
-				changed = true;
-			}
+	if (allow != chg->charge_allowed) {
+		if (chg_enable(chg, allow)) {
+			/* Leave the flag alone so this is retried. */
+			dev_warn(chg->dev, "failed to %s charging\n",
+				 allow ? "resume" : "hold off");
+		} else {
+			chg->charge_allowed = allow;
+			changed = true;
 		}
 	}
 
@@ -1986,6 +2018,7 @@ static void chg_status_work(struct work_struct *work)
 		changed = true;
 
 	want_cp = chg->cp && chg->usb_present && chg->src_qc3 &&
+		  chg->temp_valid &&
 		  chg->status == POWER_SUPPLY_STATUS_CHARGING &&
 		  chg->src_voltage_uv >= CP_INPUT_MIN_UV &&
 		  chg_cp_vbus_ok(chg) && chg->charge_allowed &&
@@ -2029,9 +2062,13 @@ static void chg_status_work(struct work_struct *work)
 	 * so it is sampled here rather than in the property getter, which
 	 * must stay fast and non-blocking.  Come back quickly until the
 	 * first sample lands and while the cell is outside its safe range,
-	 * where prompt action matters; a half-minute is plenty otherwise.
+	 * where prompt action matters.  Keep a closer eye on the cell while
+	 * a source is attached; a half-minute is plenty otherwise.
 	 */
-	delay_ms = (chg->temp_valid && !chg->temp_bad) ? 30000 : 5000;
+	if (!chg->temp_valid || chg->temp_bad)
+		delay_ms = 5000;
+	else
+		delay_ms = chg->usb_present ? 10000 : 30000;
 	schedule_delayed_work(&chg->status_work,
 			      round_jiffies_relative(msecs_to_jiffies(delay_ms)));
 }
@@ -2347,9 +2384,15 @@ static int chg_probe(struct platform_device *pdev)
 		chg->vbus = NULL;
 	}
 
-	INIT_DEFERRABLE_WORK(&chg->status_work, chg_status_work);
+	/* Not deferrable: it enforces the temperature limits. */
+	INIT_DELAYED_WORK(&chg->status_work, chg_status_work);
+	chg->temp_jiff = jiffies;
 	INIT_DEFERRABLE_WORK(&chg->detect_work, chg_detect_work);
 	INIT_DEFERRABLE_WORK(&chg->qc3_work, chg_qc3_work);
+
+	rc = devm_device_init_wakeup(chg->dev);
+	if (rc)
+		return rc;
 
 	rc = chg_request_irqs(chg);
 	if (rc < 0)
@@ -2405,6 +2448,7 @@ static void chg_remove(struct platform_device *pdev)
 	cancel_delayed_work_sync(&chg->detect_work);
 	cancel_delayed_work_sync(&chg->qc3_work);
 	cancel_delayed_work_sync(&chg->status_work);
+	pm_relax(chg->dev);
 
 	/*
 	 * Give the charge pump and D+/D- back before the devm-managed

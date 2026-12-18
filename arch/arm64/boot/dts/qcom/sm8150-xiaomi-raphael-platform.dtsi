@@ -182,6 +182,87 @@
 	};
 };
 
+/*
+ * 110 C is no reason to power off.  The hardware throttles well before that
+ * and resets the phone on its own if it has to, as with the 4.14 kernel.
+ */
+&cpu0_crit {
+	type = "hot";
+};
+
+&cpu1_crit {
+	type = "hot";
+};
+
+&cpu2_crit {
+	type = "hot";
+};
+
+&cpu3_crit {
+	type = "hot";
+};
+
+&cpu4_top_crit {
+	type = "hot";
+};
+
+&cpu5_top_crit {
+	type = "hot";
+};
+
+&cpu6_top_crit {
+	type = "hot";
+};
+
+&cpu7_top_crit {
+	type = "hot";
+};
+
+&cpu4_bottom_crit {
+	type = "hot";
+};
+
+&cpu5_bottom_crit {
+	type = "hot";
+};
+
+&cpu6_bottom_crit {
+	type = "hot";
+};
+
+&cpu7_bottom_crit {
+	type = "hot";
+};
+
+&cluster0_crit {
+	type = "hot";
+};
+
+&cluster1_crit {
+	type = "hot";
+};
+
+&gpu_top_crit {
+	type = "hot";
+};
+
+&gpu_bottom_crit {
+	type = "hot";
+};
+
+&cluster_sleep_0 {
+	/* 6724 us residency + 3263 us entry latency = 9987 us total */
+	min-residency-us = <6724>;
+};
+
+&tsens0 {
+	qcom,tsens-reinit-wa;
+};
+
+&tsens1 {
+	qcom,tsens-reinit-wa;
+};
+
 &cpu0 {
 	interconnects = <&gem_noc MASTER_AMPSS_M0 QCOM_ICC_TAG_ACTIVE_ONLY
 			 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ACTIVE_ONLY>,
@@ -503,6 +584,36 @@
 		reg = <3>;
 		color = <LED_COLOR_ID_BLUE>;
 		label = "blue";
+	};
+};
+
+/* Three clusters as in the 4.14 tree: silver, gold and the prime core. */
+&{/cpus/cpu-map} {
+	cluster0 {
+		/delete-node/ core4;
+		/delete-node/ core5;
+		/delete-node/ core6;
+		/delete-node/ core7;
+	};
+
+	cluster1 {
+		core0 {
+			cpu = <&cpu4>;
+		};
+
+		core1 {
+			cpu = <&cpu5>;
+		};
+
+		core2 {
+			cpu = <&cpu6>;
+		};
+	};
+
+	cluster2 {
+		core0 {
+			cpu = <&cpu7>;
+		};
 	};
 };
 

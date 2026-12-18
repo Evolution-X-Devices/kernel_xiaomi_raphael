@@ -1890,7 +1890,7 @@ static int qseecom_legacy_probe(struct platform_device *pdev)
 	u32 version;
 	int ret;
 
-	if (!oneplus_sm8150_machine())
+	if (!sm8150_android_machine())
 		return -ENODEV;
 	if (!qcom_scm_is_available())
 		return dev_err_probe(dev, -EPROBE_DEFER, "waiting for Qualcomm SCM\n");

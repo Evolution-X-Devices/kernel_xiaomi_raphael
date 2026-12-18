@@ -54,6 +54,13 @@
 				parts = "vbmeta,boot,system,vendor,dtbo";
 			};
 		};
+
+		qseecom {
+			compatible = "qcom,sm8150-qseecom";
+			memory-region = <&qseecom_mem>;
+			qcom,appsbl-qseecom-support;
+			qcom,commonlib64-loaded-by-uefi;
+		};
 	};
 
 	/*
@@ -749,6 +756,8 @@
 	reset-gpios = <&tlmm 175 GPIO_ACTIVE_LOW>;
 
 	qcom,no-runtime-pm;
+	/* userdata uses wrappedkey_v0 for its metadata and file keys. */
+	qcom,ice-tz-wrapped-keys;
 };
 
 &ufs_mem_phy {
@@ -894,8 +903,18 @@
 	};
 
 	qseecom_mem: memory@9e400000 {
+		compatible = "shared-dma-pool";
 		reg = <0x0 0x9e400000 0x0 0x1400000>;
 		no-map;
+	};
+
+	/* Memory the trusted applications are loaded from. */
+	qseecom-ta {
+		compatible = "shared-dma-pool";
+		reusable;
+		size = <0x0 0x01000000>;
+		alignment = <0x0 0x00400000>;
+		alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
 	};
 
 	ramoops@a1600000 {

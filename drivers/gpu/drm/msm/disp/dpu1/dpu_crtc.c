@@ -2893,7 +2893,7 @@ static void dpu_crtc_sde_register(struct drm_crtc *crtc)
 	struct kernfs_node *sf;
 	unsigned long flags;
 
-	if (!oneplus_sm8150_machine() || !crtc->dev->primary ||
+	if (!sm8150_android_machine() || !crtc->dev->primary ||
 	    !crtc->dev->primary->kdev || dpu_crtc->sde_kdev)
 		return;
 
@@ -3345,7 +3345,7 @@ struct drm_crtc *dpu_crtc_init(struct drm_device *dev, struct drm_plane *plane,
 	crtc = &dpu_crtc->base;
 	crtc->dev = dev;
 
-	if (oneplus_sm8150_machine()) {
+	if (sm8150_android_machine()) {
 		ret = drm_crtc_attach_legacy_output_fence(crtc);
 		if (ret)
 			return ERR_PTR(ret);

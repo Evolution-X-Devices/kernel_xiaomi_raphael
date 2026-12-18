@@ -649,7 +649,7 @@ const struct msm_format *mdp_get_format(struct msm_kms *kms, uint32_t format,
 	case MSM_SDE_P010:
 	case MSM_SDE_P010_UBWC:
 	case MSM_SDE_TP10_UBWC:
-		if (format != DRM_FORMAT_NV12 || !oneplus_sm8150_machine())
+		if (format != DRM_FORMAT_NV12 || !sm8150_android_machine())
 			return NULL;
 		if (modifier == MSM_SDE_P010)
 			return &sde_p010;

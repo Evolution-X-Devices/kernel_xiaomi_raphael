@@ -1489,7 +1489,7 @@ static inline int adreno_is_a702_family(struct adreno_device *adreno_dev)
 
 static inline bool adreno_is_guacamole_v1(struct adreno_device *adreno_dev)
 {
-	return adreno_dev->chipid == 0x06040000 && oneplus_sm8150_machine();
+	return adreno_dev->chipid == 0x06040000 && sm8150_android_machine();
 }
 
 static inline int adreno_is_a640v2(struct adreno_device *adreno_dev)

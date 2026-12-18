@@ -350,7 +350,7 @@ int msm_atomic_commit(struct drm_device *dev, struct drm_atomic_commit *state,
 	bool async_update = state->async_update;
 	int ret;
 
-	if (nonblock && !async_update && oneplus_sm8150_machine()) {
+	if (nonblock && !async_update && sm8150_android_machine()) {
 		unsigned long deadline = jiffies + msecs_to_jiffies(100);
 		struct drm_connector_state *old_conn;
 		struct drm_connector *conn;

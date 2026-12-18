@@ -15,6 +15,17 @@ static inline bool oneplus_sm8150_machine(void)
 	       of_machine_is_compatible("oneplus,guacamole");
 }
 
+/*
+ * Boards running an Android vendor built for the 4.14 SM8150 kernel. They
+ * share the Adreno driver and SDE composer interfaces, but not the OnePlus
+ * peripherals and bootloader behaviour that oneplus_sm8150_machine() covers.
+ */
+static inline bool sm8150_android_machine(void)
+{
+	return oneplus_sm8150_machine() ||
+	       of_machine_is_compatible("xiaomi,raphael");
+}
+
 static inline bool oneplus_sm8150_ipa_has_counter(const struct device_node *np)
 {
 	return IS_ENABLED(CONFIG_ARM64_4K_PAGES) &&

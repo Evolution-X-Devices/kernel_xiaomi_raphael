@@ -24,7 +24,7 @@ int guacamole_sm8150_revision(void)
 	size_t size;
 	u32 major;
 
-	if (!IS_BUILTIN(CONFIG_QCOM_SMEM) || !oneplus_sm8150_machine())
+	if (!IS_BUILTIN(CONFIG_QCOM_SMEM) || !sm8150_android_machine())
 		return -ENODEV;
 
 	info = qcom_smem_get(QCOM_SMEM_HOST_ANY, SMEM_HW_SW_BUILD_ID, &size);

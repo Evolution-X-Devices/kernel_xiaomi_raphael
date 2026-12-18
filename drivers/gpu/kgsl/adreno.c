@@ -967,7 +967,7 @@ static int adreno_setup_speedbin(struct kgsl_device *device)
 	int ret;
 
 	/* SM8150 v1 uses the same power table for every speed bin. */
-	if (adreno_is_a640(adreno_dev) && oneplus_sm8150_machine()) {
+	if (adreno_is_a640(adreno_dev) && sm8150_android_machine()) {
 		ret = guacamole_sm8150_revision();
 		if (ret < 0)
 			return ret;

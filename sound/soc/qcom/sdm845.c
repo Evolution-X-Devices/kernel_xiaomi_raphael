@@ -59,6 +59,7 @@
 #define GUACAMOLE_A2DP_ABR_PCM		40
 #define GUACAMOLE_ULTRASOUND_RX_PCM	44
 #define GUACAMOLE_ULTRASOUND_TX_PCM	37
+#define RAPHAEL_ULTRASOUND_RX_PCM	36
 #define GUACAMOLE_RECEIVER_BOB_UA	2000000
 #define GUACAMOLE_RECEIVER_LDO_UV	3312000
 #define GUACAMOLE_LL_QOS_US		300
@@ -761,9 +762,16 @@ static bool guacamole_is_slim0_hostless(struct snd_soc_card *card, struct snd_so
 	       !strcmp(link->name, Q6ROUTING_SLIM0_HL_LINK);
 }
 
+static bool raphael_is_ultrasound_rx(struct snd_soc_card *card, struct snd_soc_dai_link *link)
+{
+	return IS_ENABLED(CONFIG_SND_SOC_QDSP6_MIUS) && sdm845_is_guacamole_card(card) &&
+	       link->id == SLIMBUS_2_RX && !link->dynamic && !link->no_pcm;
+}
+
 static bool guacamole_is_ultrasound_tx(struct snd_soc_card *card, struct snd_soc_dai_link *link)
 {
-	return IS_ENABLED(CONFIG_SND_SOC_QDSP6_ELLIPTIC) && sdm845_is_guacamole_card(card) &&
+	return (IS_ENABLED(CONFIG_SND_SOC_QDSP6_ELLIPTIC) ||
+		IS_ENABLED(CONFIG_SND_SOC_QDSP6_MIUS)) && sdm845_is_guacamole_card(card) &&
 	       link->id == SLIMBUS_2_TX && !link->dynamic && !link->no_pcm;
 }
 
@@ -1367,6 +1375,8 @@ static int sdm845_dai_init(struct snd_soc_pcm_runtime *rtd)
 		rtd->id = GUACAMOLE_ULTRASOUND_RX_PCM;
 		return 0;
 	}
+	if (raphael_is_ultrasound_rx(card, link))
+		rtd->id = RAPHAEL_ULTRASOUND_RX_PCM;
 	if (guacamole_is_ultrasound_tx(card, link))
 		rtd->id = GUACAMOLE_ULTRASOUND_TX_PCM;
 	if (guacamole_is_vi_pcm(card, link))
@@ -2059,6 +2069,13 @@ static void sdm845_add_ops(struct snd_soc_card *card)
 			link->ops = &sdm845_be_ops;
 			link->capture_only = 1;
 			link->ignore_suspend = 1;
+			link->nonatomic = 1;
+		}
+		if (raphael_is_ultrasound_rx(card, link)) {
+			link->ops = &sdm845_be_ops;
+			link->playback_only = 1;
+			link->ignore_suspend = 1;
+			link->ignore_pmdown_time = 1;
 			link->nonatomic = 1;
 		}
 		if (ultrasound_rx) {

@@ -205,6 +205,17 @@ config SND_SOC_QDSP6_ELLIPTIC
 	  by the Guacamole audio and sensors HALs. Keep the interfaces available
 	  while the DSP restarts.
 
+config SND_SOC_QDSP6_MIUS
+	bool "Xiaomi ultrasound proximity"
+	depends on SND_SOC_QDSP6_ANDROID_CAL && IIO=y
+	select IIO_BUFFER
+	select IIO_KFIFO_BUF
+	help
+	  Support the ultrasound proximity firmware that Xiaomi runs on the
+	  Qualcomm DSP of phones without a proximity sensor, such as the Redmi
+	  K20 Pro. Expose the mixer controls used by its audio HAL and the IIO
+	  device used by its sensor HAL.
+
 config SND_SOC_MSM8996
 	tristate "SoC Machine driver for MSM8996 and APQ8096 boards"
 	depends on QCOM_APR

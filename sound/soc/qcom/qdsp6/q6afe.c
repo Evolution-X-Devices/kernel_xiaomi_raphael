@@ -33,6 +33,7 @@
 #include "q6afe-proxy.h"
 #include "q6dsp-dma.h"
 #include "q6elliptic.h"
+#include "q6mius.h"
 
 /* AFE CMDs */
 #define AFE_PSEUDOPORT_CMD_START		0x000100cf
@@ -2094,7 +2095,7 @@ int q6afe_prepare_listen(struct q6afe_port *port, u32 acdb_id, u32 rate, bool in
 }
 EXPORT_SYMBOL_GPL(q6afe_prepare_listen);
 
-#if IS_ENABLED(CONFIG_SND_SOC_QDSP6_ELLIPTIC)
+#if IS_ENABLED(CONFIG_SND_SOC_QDSP6_ELLIPTIC) || IS_ENABLED(CONFIG_SND_SOC_QDSP6_MIUS)
 int q6afe_elliptic_set_param(struct device *dev, bool instance_id_supported,
 			    const void *data, size_t size)
 {
@@ -2500,6 +2501,10 @@ static int q6afe_callback(struct apr_device *adev, const struct apr_resp_pkt *da
 
 	if (IS_ENABLED(CONFIG_SND_SOC_QDSP6_ELLIPTIC) && hdr->opcode == Q6ELLIPTIC_EVENT) {
 		q6elliptic_receive(&adev->dev, data);
+		return 0;
+	}
+	if (IS_ENABLED(CONFIG_SND_SOC_QDSP6_MIUS) && hdr->opcode == Q6MIUS_EVENT) {
+		q6mius_receive(&adev->dev, data);
 		return 0;
 	}
 	if (hdr->token & AFE_CAL_TOKEN) {
@@ -3722,9 +3727,13 @@ static int q6afe_probe(struct apr_device *adev)
 
 	if (IS_ENABLED(CONFIG_SND_SOC_QDSP6_ELLIPTIC) && oneplus_sm8150_machine())
 		q6elliptic_attach(dev);
+	if (IS_ENABLED(CONFIG_SND_SOC_QDSP6_MIUS))
+		q6mius_attach(dev);
 	ret = devm_of_platform_populate(dev);
 	if (ret && IS_ENABLED(CONFIG_SND_SOC_QDSP6_ELLIPTIC) && oneplus_sm8150_machine())
 		q6elliptic_detach(dev);
+	if (ret && IS_ENABLED(CONFIG_SND_SOC_QDSP6_MIUS))
+		q6mius_detach(dev);
 	return ret;
 }
 
@@ -3748,6 +3757,8 @@ static void q6afe_ssr_down(struct apr_device *adev)
 	}
 	if (IS_ENABLED(CONFIG_SND_SOC_QDSP6_ELLIPTIC))
 		q6elliptic_ssr_down(&adev->dev);
+	if (IS_ENABLED(CONFIG_SND_SOC_QDSP6_MIUS))
+		q6mius_ssr_down(&adev->dev);
 
 	guard(mutex)(&afe->lock);
 	afe->quat_vi_connected = false;
@@ -3773,6 +3784,8 @@ static void q6afe_ssr_up(struct apr_device *adev)
 	}
 	if (IS_ENABLED(CONFIG_SND_SOC_QDSP6_ELLIPTIC))
 		q6elliptic_ssr_up(&adev->dev);
+	if (IS_ENABLED(CONFIG_SND_SOC_QDSP6_MIUS))
+		q6mius_ssr_up(&adev->dev);
 }
 
 static void q6afe_remove(struct apr_device *adev)
@@ -3784,6 +3797,8 @@ static void q6afe_remove(struct apr_device *adev)
 
 	if (IS_ENABLED(CONFIG_SND_SOC_QDSP6_ELLIPTIC))
 		q6elliptic_detach(&adev->dev);
+	if (IS_ENABLED(CONFIG_SND_SOC_QDSP6_MIUS))
+		q6mius_detach(&adev->dev);
 	guard(mutex)(&afe->lock);
 	list_for_each_entry_safe(cal, next, &afe->cal_slots, node) {
 		if (cal->lease)

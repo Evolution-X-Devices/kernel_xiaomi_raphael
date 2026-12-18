@@ -563,6 +563,7 @@
  * long power-key press plus a physical key combination at the right moment.
  */
 &pon {
+	qcom,system-reset;
 	mode-bootloader = <0x2>;
 	mode-recovery = <0x1>;
 };

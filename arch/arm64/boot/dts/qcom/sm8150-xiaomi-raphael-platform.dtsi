@@ -511,6 +511,28 @@
 		compatible = "qcom,sm8150-llcc-pmu";
 		reg = <0x0 0x090cc000 0x0 0x300>;
 	};
+
+	/* The IPA's modem tables, right before the IMEM that XBL and ABL use. */
+	sram@146bd000 {
+		/delete-property/ compatible;
+	};
+
+	imem@146bf000 {
+		compatible = "qcom,sm8150-imem", "syscon", "simple-mfd";
+		reg = <0x0 0x146bf000 0x0 0x1000>;
+
+		reboot-mode {
+			compatible = "syscon-reboot-mode";
+			offset = <0x65c>;
+			mode-normal = <0x77665501>;
+			mode-bootloader = <0x77665500>;
+			mode-recovery = <0x77665502>;
+			mode-rtc = <0x77665503>;
+			mode-dm-verity-device-corrupted = <0x77665508>;
+			mode-dm-verity-enforcing = <0x77665509>;
+			mode-keys-clear = <0x7766550a>;
+		};
+	};
 };
 
 &spmi_bus {

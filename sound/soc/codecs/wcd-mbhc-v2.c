@@ -3,6 +3,7 @@
 
 #include <linux/input.h>
 #include <linux/module.h>
+#include <linux/of.h>
 #include <linux/oneplus/guacamole.h>
 #include <linux/init.h>
 #include <linux/slab.h>
@@ -69,6 +70,7 @@ struct wcd_mbhc {
 	bool in_swch_irq_handler;
 	bool hs_detect_work_stop;
 	bool is_hs_recording;
+	bool mic_pullup;
 	bool extn_cable_hph_rem;
 	bool force_linein;
 	bool impedance_detect;
@@ -204,6 +206,27 @@ static void wcd_mbhc_curr_micbias_control(const struct wcd_mbhc *mbhc,
 	}
 }
 
+/*
+ * On raphael a headset's microphone gets its idle bias from the pull-up of
+ * MICBIAS2 and not from the current source of the button detection.
+ */
+static bool wcd_mbhc_has_mic_pullup(const struct wcd_mbhc *mbhc)
+{
+	return mbhc->mbhc_cb->mbhc_micbias_control && !mbhc->cfg->typec_analog_mux &&
+	       of_machine_is_compatible("xiaomi,raphael");
+}
+
+static void wcd_mbhc_set_mic_pullup(struct wcd_mbhc *mbhc, bool enable)
+{
+	if (mbhc->mic_pullup == enable)
+		return;
+
+	mbhc->mic_pullup = enable;
+	mbhc->mbhc_cb->mbhc_micbias_control(mbhc->component, MIC_BIAS_2,
+					    enable ? MICB_PULLUP_ENABLE :
+						     MICB_PULLUP_DISABLE);
+}
+
 int wcd_mbhc_event_notify(struct wcd_mbhc *mbhc, unsigned long event)
 {
 
@@ -226,7 +249,7 @@ int wcd_mbhc_event_notify(struct wcd_mbhc *mbhc, unsigned long event)
 	case WCD_EVENT_POST_MICBIAS_2_ON:
 		/* Disable current source if micbias2 enabled */
 		if (mbhc->mbhc_cb->mbhc_micbias_control) {
-			if (wcd_mbhc_read_field(mbhc, WCD_MBHC_FSM_EN))
+			if (!mbhc->mic_pullup && wcd_mbhc_read_field(mbhc, WCD_MBHC_FSM_EN))
 				wcd_mbhc_write_field(mbhc, WCD_MBHC_BTN_ISRC_CTL, 0);
 		} else {
 			mbhc->is_hs_recording = true;
@@ -240,7 +263,7 @@ int wcd_mbhc_event_notify(struct wcd_mbhc *mbhc, unsigned long event)
 		 * button press/release events
 		 */
 		if (mbhc->mbhc_cb->mbhc_micbias_control/* && !mbhc->micbias_enable*/) {
-			if (wcd_mbhc_read_field(mbhc, WCD_MBHC_FSM_EN))
+			if (!mbhc->mic_pullup && wcd_mbhc_read_field(mbhc, WCD_MBHC_FSM_EN))
 				wcd_mbhc_write_field(mbhc, WCD_MBHC_BTN_ISRC_CTL, 3);
 		}
 		break;
@@ -509,9 +532,16 @@ static void wcd_mbhc_find_plug_and_report(struct wcd_mbhc *mbhc,
 
 	switch (plug_type) {
 	case MBHC_PLUG_TYPE_HEADPHONE:
+		/* Take a wrong first guess back, so that Android follows. */
+		if (mbhc->current_plug == MBHC_PLUG_TYPE_HEADSET &&
+		    wcd_mbhc_has_mic_pullup(mbhc))
+			wcd_mbhc_report_plug(mbhc, 0, SND_JACK_HEADSET);
 		wcd_mbhc_report_plug(mbhc, 1, SND_JACK_HEADPHONE);
 		break;
 	case MBHC_PLUG_TYPE_HEADSET:
+		if (mbhc->current_plug == MBHC_PLUG_TYPE_HEADPHONE &&
+		    wcd_mbhc_has_mic_pullup(mbhc))
+			wcd_mbhc_report_plug(mbhc, 0, SND_JACK_HEADPHONE);
 		wcd_mbhc_report_plug(mbhc, 1, SND_JACK_HEADSET);
 		break;
 	case MBHC_PLUG_TYPE_HIGH_HPH:
@@ -591,6 +621,7 @@ static void mbhc_plug_detect_fn(struct work_struct *work)
 		/* Disable HW FSM */
 		wcd_mbhc_write_field(mbhc, WCD_MBHC_FSM_EN, 0);
 		wcd_mbhc_write_field(mbhc, WCD_MBHC_BTN_ISRC_CTL, 0);
+		wcd_mbhc_set_mic_pullup(mbhc, false);
 		mbhc->extn_cable_hph_rem = false;
 		wcd_mbhc_clear_switches(mbhc);
 
@@ -854,6 +885,9 @@ static int wcd_mbhc_initialise(struct wcd_mbhc *mbhc)
 	if (mbhc->cfg->typec_analog_mux)
 		/* Insertion debounce set to 48ms */
 		wcd_mbhc_write_field(mbhc, WCD_MBHC_INSREM_DBNC, 4);
+	else if (wcd_mbhc_has_mic_pullup(mbhc))
+		/* Xiaomi waits longer for the plug to settle */
+		wcd_mbhc_write_field(mbhc, WCD_MBHC_INSREM_DBNC, 9);
 	else
 		/* Insertion debounce set to 96ms */
 		wcd_mbhc_write_field(mbhc, WCD_MBHC_INSREM_DBNC, 6);
@@ -1100,9 +1134,15 @@ static void wcd_mbhc_adc_update_fsm_source(struct wcd_mbhc *mbhc,
 
 	switch (plug_type) {
 	case MBHC_PLUG_TYPE_HEADPHONE:
+		wcd_mbhc_set_mic_pullup(mbhc, false);
 		wcd_mbhc_write_field(mbhc, WCD_MBHC_BTN_ISRC_CTL, 3);
 		break;
 	case MBHC_PLUG_TYPE_HEADSET:
+		if (wcd_mbhc_has_mic_pullup(mbhc)) {
+			wcd_mbhc_write_field(mbhc, WCD_MBHC_BTN_ISRC_CTL, 0);
+			wcd_mbhc_set_mic_pullup(mbhc, true);
+			break;
+		}
 		if (mbhc->mbhc_cb->micbias_enable_status)
 			micbias2 = mbhc->mbhc_cb->micbias_enable_status(mbhc->component,
 									MIC_BIAS_2);
@@ -1111,6 +1151,7 @@ static void wcd_mbhc_adc_update_fsm_source(struct wcd_mbhc *mbhc,
 			wcd_mbhc_write_field(mbhc, WCD_MBHC_BTN_ISRC_CTL, 3);
 		break;
 	default:
+		wcd_mbhc_set_mic_pullup(mbhc, false);
 		wcd_mbhc_write_field(mbhc, WCD_MBHC_BTN_ISRC_CTL, 0);
 		break;
 

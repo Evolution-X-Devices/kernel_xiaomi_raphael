@@ -3941,6 +3941,27 @@ static int wcd934x_compander_get(struct snd_kcontrol *kc,
 	return 0;
 }
 
+/* Xiaomi resets the block, which else goes on with the gain it had. */
+static void wcd934x_reset_compander(struct snd_soc_component *component, int comp)
+{
+	unsigned int ctl = WCD934X_CDC_COMPANDER1_CTL0 + comp * 8;
+	unsigned int path = comp == COMPANDER_1 ? WCD934X_CDC_RX1_RX_PATH_CFG0 :
+						  WCD934X_CDC_RX2_RX_PATH_CFG0;
+
+	if (!of_machine_is_compatible("xiaomi,raphael"))
+		return;
+
+	snd_soc_component_update_bits(component, path, WCD934X_HPH_CMP_EN_MASK,
+				      WCD934X_HPH_CMP_DISABLE);
+	snd_soc_component_update_bits(component, ctl, WCD934X_COMP_HALT_MASK,
+				      WCD934X_COMP_HALT);
+	snd_soc_component_update_bits(component, ctl, WCD934X_COMP_SOFT_RST_MASK,
+				      WCD934X_COMP_SOFT_RST_ENABLE);
+	snd_soc_component_update_bits(component, ctl, WCD934X_COMP_SOFT_RST_MASK, 0);
+	snd_soc_component_update_bits(component, ctl, WCD934X_COMP_CLK_EN_MASK, 0);
+	snd_soc_component_update_bits(component, ctl, WCD934X_COMP_HALT_MASK, 0);
+}
+
 static int wcd934x_compander_set(struct snd_kcontrol *kc,
 				 struct snd_ctl_elem_value *ucontrol)
 {
@@ -3964,11 +3985,13 @@ static int wcd934x_compander_set(struct snd_kcontrol *kc,
 		snd_soc_component_update_bits(component, WCD934X_HPH_L_EN,
 					      WCD934X_HPH_GAIN_SRC_SEL_MASK,
 					      sel);
+		wcd934x_reset_compander(component, comp);
 		break;
 	case COMPANDER_2:
 		snd_soc_component_update_bits(component, WCD934X_HPH_R_EN,
 					      WCD934X_HPH_GAIN_SRC_SEL_MASK,
 					      sel);
+		wcd934x_reset_compander(component, comp);
 		break;
 	case COMPANDER_3:
 	case COMPANDER_4:

@@ -937,6 +937,9 @@
 	usb-role-switch;
 	role-switch-default-mode = "peripheral";
 	maximum-speed = "high-speed";
+	snps,has-lpm-erratum;
+	snps,hird-threshold = /bits/ 8 <0x10>;
+	tx-fifo-resize;
 	phys = <&usb_1_hsphy>;
 	phy-names = "usb2-phy";
 };
@@ -990,6 +993,14 @@
 	vdda-pll-supply = <&vdd_usb_hs_core>;
 	vdda33-supply = <&vdda_usb_hs_3p1>;
 	vdda18-supply = <&vdda_usb_hs_1p8>;
+
+	/* 0x83 at 0x70 and 0x2c at 0x74 in the 4.14 tree. */
+	qcom,hs-amplitude-bp = <0>;
+	qcom,pre-emphasis-duration-bp = <20000>;
+	qcom,pre-emphasis-amplitude-bp = <20000>;
+	qcom,hs-rise-fall-time-bp = <5430>;
+	qcom,hs-crossover-voltage-microvolt = <0>;
+	qcom,hs-output-impedance-micro-ohms = <0>;
 };
 
 /*

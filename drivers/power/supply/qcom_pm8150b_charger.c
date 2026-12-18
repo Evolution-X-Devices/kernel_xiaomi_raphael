@@ -21,11 +21,13 @@
  */
 
 #include <linux/bitfield.h>
+#include <linux/cleanup.h>
 #include <linux/delay.h>
 #include <linux/iio/consumer.h>
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/nvmem-consumer.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
@@ -38,6 +40,7 @@
 #include <linux/thermal.h>
 #include <linux/types.h>
 #include <linux/unaligned.h>
+#include <linux/usb/tcpm.h>
 #include <linux/workqueue.h>
 
 /* ======================== SMB5 charger registers ======================== */
@@ -105,6 +108,11 @@
 #define CMD_APSD			0x1341
 #define APSD_RERUN			BIT(0)
 
+#define USBIN_ADAPTER_ALLOW_OVERRIDE	0x1344
+#define USBIN_ALLOW_CONTINUOUS		BIT(3)	/* anything up to 12 V */
+#define USBIN_ALLOW_9V			BIT(1)
+#define USBIN_ALLOW_5V			BIT(0)
+#define USBIN_ALLOW_DETECTED		0	/* what BC1.2 and QC found */
 #define CMD_ICL_OVERRIDE		0x1342
 #define ICL_OVERRIDE			BIT(0)
 
@@ -267,6 +275,8 @@
 #define ICL_DCP_UA			1600000
 #define ICL_QC2_UA			1500000
 #define ICL_QC3_UA			2800000
+#define ICL_PD_MAX_UA			2800000
+#define ICL_PD_MIN_UA			100000
 #define ICL_FLOAT_UA			1000000
 #define ICL_UNKNOWN_UA			100000
 
@@ -406,7 +416,7 @@ struct pm8150b_chg {
 	unsigned int		fv_uv;
 	unsigned int		fcc_ua;
 	unsigned int		icl_ua;
-	bool			icl_manual;	/* userspace took the limit */
+	unsigned int		icl_manual_ua;	/* limit set by userspace, or 0 */
 
 	/*
 	 * The limits the charger is actually programmed with: the maxima
@@ -464,6 +474,18 @@ struct pm8150b_chg {
 	unsigned long		cp_retry_jiff;	/* earliest start retry */
 	unsigned long		cp_arm_jiff;	/* when the pump was armed */
 	bool			src_qc3;	/* QC3 source on the input */
+	bool			src_pd;		/* PD contract on the input */
+
+	/*
+	 * The USB PD contract.  The limit is set from the moment a new one
+	 * is accepted, and the voltage once the source has got there.
+	 */
+	struct power_supply	*port;
+	unsigned int		port_tries;
+	bool			port_done;
+	struct mutex		pd_lock;	/* the contract and the input limit */
+	unsigned int		pd_limit_ua;
+	int			pd_uv;
 
 	/*
 	 * The measured input voltage, on boards that wire it up.  The QC
@@ -862,6 +884,7 @@ static int chg_usb_present(struct pm8150b_chg *chg, int *present)
 struct chg_source {
 	enum power_supply_type		type;
 	enum power_supply_usb_type	usb_type;
+	enum power_supply_usb_type	bc_type;	/* from D+/D- alone */
 	int				voltage_uv;
 	unsigned int			icl_ua;
 	bool				qc2;
@@ -883,7 +906,7 @@ static void chg_dpdm_policy(struct pm8150b_chg *chg, const struct chg_source *sr
 	bool host;
 
 	/* An old verdict must not take the pair from a USB device. */
-	if (!chg->usb_present || src->usb_type == POWER_SUPPLY_USB_TYPE_UNKNOWN)
+	if (!chg->usb_present || src->bc_type == POWER_SUPPLY_USB_TYPE_UNKNOWN)
 		return;
 
 	/*
@@ -902,8 +925,8 @@ static void chg_dpdm_policy(struct pm8150b_chg *chg, const struct chg_source *sr
 		return;
 	}
 
-	host = src->usb_type == POWER_SUPPLY_USB_TYPE_SDP ||
-	       src->usb_type == POWER_SUPPLY_USB_TYPE_CDP;
+	host = src->bc_type == POWER_SUPPLY_USB_TYPE_SDP ||
+	       src->bc_type == POWER_SUPPLY_USB_TYPE_CDP;
 	chg_dpdm_float(chg, !host);
 }
 
@@ -920,7 +943,7 @@ static void chg_dpdm_policy(struct pm8150b_chg *chg, const struct chg_source *sr
  * overrides it: a legacy cable advertises the USB default on CC no matter
  * how strong the charger behind it is.
  */
-static int chg_read_source(struct pm8150b_chg *chg, struct chg_source *src)
+static int chg_read_bc_source(struct pm8150b_chg *chg, struct chg_source *src)
 {
 	unsigned int apsd, result, qc, snk;
 	int rc;
@@ -1020,6 +1043,33 @@ static int chg_read_source(struct pm8150b_chg *chg, struct chg_source *src)
 		src->voltage_uv = 9000000;
 	else if (qc & QC_5V)
 		src->voltage_uv = 5000000;
+
+	return 0;
+}
+
+/*
+ * A PD contract overrides all of that except for who is on D+/D-, since a
+ * computer may speak PD as well.
+ */
+static int chg_read_source(struct pm8150b_chg *chg, struct chg_source *src)
+{
+	unsigned int limit_ua;
+	int rc;
+
+	rc = chg_read_bc_source(chg, src);
+	if (rc < 0)
+		return rc;
+
+	src->bc_type = src->usb_type;
+	limit_ua = READ_ONCE(chg->pd_limit_ua);
+	if (limit_ua) {
+		src->type = POWER_SUPPLY_TYPE_USB_PD;
+		src->usb_type = POWER_SUPPLY_USB_TYPE_PD;
+		src->voltage_uv = READ_ONCE(chg->pd_uv) ?: 5000000;
+		src->icl_ua = limit_ua;
+		src->qc2 = false;
+		src->qc3 = false;
+	}
 
 	return 0;
 }
@@ -1224,6 +1274,7 @@ static bool chg_update_input(struct pm8150b_chg *chg)
 		  src.voltage_uv != chg->src_voltage_uv;
 
 	chg->src_qc3 = src.qc3;
+	chg->src_pd = src.usb_type == POWER_SUPPLY_USB_TYPE_PD;
 
 	/* The verdict is what decides who may drive D+/D-. */
 	chg_dpdm_policy(chg, &src);
@@ -1232,12 +1283,24 @@ static bool chg_update_input(struct pm8150b_chg *chg)
 	 * A limit set from userspace stays until it is cleared again, and
 	 * the QC3 burst owns the input limit while it runs.
 	 */
-	if (!chg->icl_manual && !chg->qc3_boosting &&
-	    src.icl_ua != chg->icl_ua) {
-		rc = chg_set_icl(chg, src.icl_ua);
-		if (rc < 0)
-			dev_warn(chg->dev, "failed to limit input to %u uA\n",
-				 src.icl_ua);
+	scoped_guard(mutex, &chg->pd_lock) {
+		/* The contract may have changed since it was read. */
+		if (chg->pd_limit_ua)
+			src.icl_ua = chg->pd_limit_ua;
+		else if (chg->src_pd)
+			break;
+
+		if (chg->icl_manual_ua)
+			src.icl_ua = chg->pd_limit_ua ?
+				     min(chg->pd_limit_ua, chg->icl_manual_ua) :
+				     chg->icl_manual_ua;
+
+		if (!chg->qc3_boosting && src.icl_ua != chg->icl_ua) {
+			rc = chg_set_icl(chg, src.icl_ua);
+			if (rc < 0)
+				dev_warn(chg->dev, "failed to limit input to %u uA\n",
+					 src.icl_ua);
+		}
 	}
 
 	/*
@@ -1852,6 +1915,27 @@ static struct attribute *chg_battery_attrs[] = {
 };
 ATTRIBUTE_GROUPS(chg_battery);
 
+/*
+ * Set for chargers that earn the fast charging text in Android.  The 4.14
+ * driver has the charger prove that it is one of Xiaomi's, here the power
+ * of the PD contract decides.
+ */
+static ssize_t pd_authentication_show(struct device *dev,
+				      struct device_attribute *attr, char *buf)
+{
+	struct pm8150b_chg *chg = power_supply_get_drvdata(to_power_supply(dev));
+	u64 uw = (u64)READ_ONCE(chg->pd_uv) / 1000 * READ_ONCE(chg->pd_limit_ua) / 1000;
+
+	return sysfs_emit(buf, "%d\n", uw >= 18000000);
+}
+static DEVICE_ATTR_RO(pd_authentication);
+
+static struct attribute *chg_usb_attrs[] = {
+	&dev_attr_pd_authentication.attr,
+	NULL
+};
+ATTRIBUTE_GROUPS(chg_usb);
+
 static int chg_usb_get_property(struct power_supply *psy,
 				enum power_supply_property psp,
 				union power_supply_propval *val)
@@ -1910,9 +1994,14 @@ static int chg_usb_set_property(struct power_supply *psy,
 	if (psp != POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT)
 		return -EINVAL;
 
+	guard(mutex)(&chg->pd_lock);
 	/* Zero hands the limit back to the hardware's source detection. */
-	chg->icl_manual = val->intval > 0;
-	return chg_set_icl(chg, val->intval);
+	chg->icl_manual_ua = clamp(val->intval, 0, 5000000);
+	/* Never take more than the contract is for. */
+	if (chg->pd_limit_ua)
+		return chg_set_icl(chg, min_not_zero(chg->icl_manual_ua,
+						     chg->pd_limit_ua));
+	return chg_set_icl(chg, chg->icl_manual_ua);
 }
 
 static int chg_usb_property_is_writeable(struct power_supply *psy,
@@ -1964,7 +2053,8 @@ static const struct power_supply_desc chg_usb_desc = {
 	.usb_types	= BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN) |
 			  BIT(POWER_SUPPLY_USB_TYPE_SDP) |
 			  BIT(POWER_SUPPLY_USB_TYPE_CDP) |
-			  BIT(POWER_SUPPLY_USB_TYPE_DCP),
+			  BIT(POWER_SUPPLY_USB_TYPE_DCP) |
+			  BIT(POWER_SUPPLY_USB_TYPE_PD),
 	.properties	= chg_usb_props,
 	.num_properties	= ARRAY_SIZE(chg_usb_props),
 	.get_property	= chg_usb_get_property,
@@ -2014,7 +2104,10 @@ static void chg_detect_work(struct work_struct *work)
 	int i, present, rc;
 
 	if (!chg_usb_present(chg, &present) && present) {
-		chg_hvdcp_enable(chg, true);
+		/* PD and QC must not both choose the voltage. */
+		bool qc = !READ_ONCE(chg->pd_limit_ua);
+
+		chg_hvdcp_enable(chg, qc);
 
 		rc = chg_write(chg, CMD_APSD, APSD_RERUN);
 		if (rc < 0)
@@ -2036,7 +2129,7 @@ static void chg_detect_work(struct work_struct *work)
 			if (!(stat & APSD_DTC_DONE)) {
 				settling = true;
 			} else if (settling &&
-				   (!(result & (DCP_CHARGER | OCP_CHARGER)) ||
+				   (!qc || !(result & (DCP_CHARGER | OCP_CHARGER)) ||
 				    (stat & HVDCP_CHECK_TIMEOUT)) &&
 				   (!(stat & QC_CHARGER) ||
 				    (stat & QC_AUTH_DONE))) {
@@ -2085,14 +2178,20 @@ static void chg_qc3_work(struct work_struct *work)
 		container_of(work, struct pm8150b_chg, qc3_work.work);
 	int present, rc;
 
-	chg->qc3_boosting = true;
-	rc = chg_set_icl(chg, ICL_QC3_BOOST_UA);
+	scoped_guard(mutex, &chg->pd_lock) {
+		if (chg->pd_limit_ua)
+			return;
+
+		chg->qc3_boosting = true;
+		rc = chg_set_icl(chg, ICL_QC3_BOOST_UA);
+	}
 	if (rc < 0)
 		dev_warn(chg->dev,
 			 "failed to back the input off for the boost\n");
 
 	while (chg->qc3_pulses < QC3_PULSES_FOR_9V) {
-		if (chg_usb_present(chg, &present) || !present)
+		if (chg_usb_present(chg, &present) || !present ||
+		    READ_ONCE(chg->pd_limit_ua))
 			break;
 
 		chg_qc3_set_fsw(chg, chg->qc3_pulses + 1);
@@ -2113,6 +2212,137 @@ static void chg_qc3_work(struct work_struct *work)
 
 	/* The new class wants reporting and a fresh input limit. */
 	mod_delayed_work(system_percpu_wq, &chg->status_work, 0);
+}
+
+/* ----------------------------- USB PD --------------------------------- */
+
+static int chg_set_pd_limit(struct pm8150b_chg *chg, unsigned int ma)
+{
+	unsigned int limit_ua = clamp(ma * 1000, ICL_PD_MIN_UA, ICL_PD_MAX_UA);
+
+	lockdep_assert_held(&chg->pd_lock);
+	WRITE_ONCE(chg->pd_limit_ua, limit_ua);
+	return chg_set_icl(chg, min_not_zero(chg->icl_manual_ua, limit_ua));
+}
+
+static bool chg_pd_contract_ok(const struct tcpm_sink_contract *contract)
+{
+	return contract->mode == TCPM_SINK_CONTRACT_FIXED &&
+	       (contract->mv == 5000 || contract->mv == 9000);
+}
+
+/* The source accepted.  Draw little until it says that it is ready. */
+static int chg_pd_prepare(void *data, const struct tcpm_sink_contract *contract)
+{
+	struct pm8150b_chg *chg = data;
+	int rc;
+
+	if (!chg_pd_contract_ok(contract))
+		return -ERANGE;
+
+	scoped_guard(mutex, &chg->pd_lock) {
+		if (chg->pd_uv != contract->mv * 1000)
+			WRITE_ONCE(chg->pd_uv, 0);
+		rc = chg_set_pd_limit(chg, contract->standby_ma);
+		/* The input has to stay on while the voltage moves. */
+		if (!rc)
+			rc = chg_write(chg, USBIN_ADAPTER_ALLOW_OVERRIDE,
+				       USBIN_ALLOW_CONTINUOUS);
+	}
+
+	/* This also takes the pump off if the voltage goes down. */
+	mod_delayed_work(system_percpu_wq, &chg->status_work, 0);
+	return rc;
+}
+
+static int chg_pd_apply(void *data, const struct tcpm_sink_contract *contract)
+{
+	struct pm8150b_chg *chg = data;
+	int rc;
+
+	if (!chg_pd_contract_ok(contract))
+		return -ERANGE;
+
+	chg_hvdcp_enable(chg, false);
+	scoped_guard(mutex, &chg->pd_lock) {
+		rc = chg_write(chg, USBIN_ADAPTER_ALLOW_OVERRIDE,
+			       contract->mv == 9000 ? USBIN_ALLOW_9V : USBIN_ALLOW_5V);
+		if (!rc)
+			rc = chg_set_pd_limit(chg, contract->ma);
+		if (!rc)
+			WRITE_ONCE(chg->pd_uv, contract->mv * 1000);
+	}
+	if (rc)
+		return rc;
+
+	chg_qc3_set_fsw(chg, contract->mv == 9000 ? QC3_PULSES_FOR_9V : 0);
+	dev_info(chg->dev, "PD contract for %u mV, %u mA\n", contract->mv,
+		 contract->ma);
+	mod_delayed_work(system_percpu_wq, &chg->status_work, 0);
+	return 0;
+}
+
+static void chg_pd_release(void *data)
+{
+	struct pm8150b_chg *chg = data;
+	int present;
+
+	scoped_guard(mutex, &chg->pd_lock) {
+		if (!chg->pd_limit_ua)
+			return;
+
+		WRITE_ONCE(chg->pd_limit_ua, 0);
+		WRITE_ONCE(chg->pd_uv, 0);
+		if (chg_set_icl(chg, ICL_TYPEC_DEFAULT_UA) ||
+		    chg_write(chg, USBIN_ADAPTER_ALLOW_OVERRIDE, USBIN_ALLOW_DETECTED))
+			dev_warn(chg->dev, "failed to reset the input\n");
+	}
+	chg_qc3_set_fsw(chg, 0);
+
+	/* Whatever is still there has to be classified without PD. */
+	if (!chg_usb_present(chg, &present) && present)
+		mod_delayed_work(system_percpu_wq, &chg->detect_work,
+				 msecs_to_jiffies(700));
+	mod_delayed_work(system_percpu_wq, &chg->status_work, 0);
+}
+
+static const struct tcpm_sink_contract_ops chg_pd_ops = {
+	.prepare	= chg_pd_prepare,
+	.apply		= chg_pd_apply,
+	.release	= chg_pd_release,
+};
+
+/*
+ * The port comes up on its own time, and without it there is still BC1.2
+ * and QC.  So look for it from the poll instead of holding the probe up.
+ */
+static void chg_attach_port(struct pm8150b_chg *chg)
+{
+	int rc;
+
+	if (chg->port_done)
+		return;
+
+	if (!chg->port) {
+		struct power_supply *port;
+
+		port = devm_power_supply_get_by_reference(chg->dev, "qcom,typec-port");
+		if (IS_ERR(port)) {
+			chg->port_done = true;
+			return;
+		}
+		chg->port = port;
+	}
+
+	rc = chg->port ? devm_tcpm_register_sink_contract_ops(chg->dev, chg->port,
+							      &chg_pd_ops, chg) :
+			 -EPROBE_DEFER;
+	if (rc == -EPROBE_DEFER && ++chg->port_tries < 30)
+		return;
+
+	chg->port_done = true;
+	if (rc)
+		dev_warn(chg->dev, "no USB PD: %d\n", rc);
 }
 
 /*
@@ -2250,6 +2480,8 @@ static void chg_status_work(struct work_struct *work)
 	int status, online, present, capacity, temp;
 	int current_ua;
 
+	chg_attach_port(chg);
+
 	if (!chg_usb_online(chg, &online) && online != chg->usb_online) {
 		chg->usb_online = online;
 		changed = true;
@@ -2380,7 +2612,7 @@ static void chg_status_work(struct work_struct *work)
 	if (chg_cp_check(chg))
 		changed = true;
 
-	want_cp = chg->cp && chg->usb_present && chg->src_qc3 &&
+	want_cp = chg->cp && chg->usb_present && (chg->src_qc3 || chg->src_pd) &&
 		  chg->temp_valid &&
 		  chg->status == POWER_SUPPLY_STATUS_CHARGING &&
 		  chg->src_voltage_uv >= CP_INPUT_MIN_UV &&
@@ -2432,6 +2664,8 @@ static void chg_status_work(struct work_struct *work)
 		delay_ms = 5000;
 	else
 		delay_ms = chg->usb_present ? 10000 : 30000;
+	if (!chg->port_done)
+		delay_ms = min(delay_ms, 2000U);
 	schedule_delayed_work(&chg->status_work,
 			      round_jiffies_relative(msecs_to_jiffies(delay_ms)));
 }
@@ -2773,6 +3007,10 @@ static int chg_probe(struct platform_device *pdev)
 	chg->dev = &pdev->dev;
 	platform_set_drvdata(pdev, chg);
 
+	rc = devm_mutex_init(chg->dev, &chg->pd_lock);
+	if (rc)
+		return rc;
+
 	chg->regmap = dev_get_regmap(pdev->dev.parent, NULL);
 	if (!chg->regmap)
 		return dev_err_probe(chg->dev, -ENODEV, "no regmap\n");
@@ -2859,7 +3097,7 @@ static int chg_probe(struct platform_device *pdev)
 	if (rc < 0)
 		return rc;
 
-	cfg.attr_grp = NULL;
+	cfg.attr_grp = chg_usb_groups;
 	chg->usb = devm_power_supply_register(chg->dev, &chg_usb_desc, &cfg);
 	if (IS_ERR(chg->usb))
 		return dev_err_probe(chg->dev, PTR_ERR(chg->usb),
@@ -2893,7 +3131,9 @@ static void chg_remove(struct platform_device *pdev)
 	 * The IRQs feed the pollers below and the pollers re-arm each
 	 * other, so the IRQs go first: disable_irq() waits out a handler
 	 * that is in flight and, with them off, nothing can queue work once
-	 * the cancels have drained what is pending.  Work running past this
+	 * the cancels have drained what is pending.  The Type-C port lets go
+	 * of the charger only after this and may still kick the work, so it
+	 * stays disabled.  Work running past this
 	 * point would chase freed driver state, and might even hand D+/D-
 	 * back after it was given up below.
 	 */
@@ -2901,8 +3141,8 @@ static void chg_remove(struct platform_device *pdev)
 		if (chg->irqs[i] > 0)
 			disable_irq(chg->irqs[i]);
 
-	cancel_delayed_work_sync(&chg->detect_work);
-	cancel_delayed_work_sync(&chg->qc3_work);
+	disable_delayed_work_sync(&chg->detect_work);
+	disable_delayed_work_sync(&chg->qc3_work);
 	disable_delayed_work_sync(&chg->status_work);
 	pm_relax(chg->dev);
 

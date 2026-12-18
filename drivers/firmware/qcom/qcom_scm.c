@@ -1668,6 +1668,18 @@ bool qcom_scm_has_wrapped_key_support(void)
 }
 EXPORT_SYMBOL_GPL(qcom_scm_has_wrapped_key_support);
 
+/*
+ * Whether TrustZone derives software secrets from wrapped keys. Firmware that
+ * manages storage keys in Keymaster has this, but none of the HWKM calls.
+ */
+bool qcom_scm_has_derive_sw_secret(void)
+{
+	return __qcom_scm_is_call_available(__scm->dev, QCOM_SCM_SVC_ES,
+					    QCOM_SCM_ES_DERIVE_SW_SECRET);
+}
+EXPORT_SYMBOL_GPL(qcom_scm_has_derive_sw_secret);
+
+
 /**
  * qcom_scm_derive_sw_secret() - Derive software secret from wrapped key
  * @eph_key: an ephemerally-wrapped key

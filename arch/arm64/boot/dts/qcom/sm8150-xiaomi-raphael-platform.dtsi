@@ -517,6 +517,12 @@
 		/delete-property/ compatible;
 	};
 
+	smcinvoke@87900000 {
+		compatible = "qcom,smcinvoke";
+		reg = <0x0 0x87900000 0x0 0x2200000>;
+		reg-names = "secapp-region";
+	};
+
 	imem@146bf000 {
 		compatible = "qcom,sm8150-imem", "syscon", "simple-mfd";
 		reg = <0x0 0x146bf000 0x0 0x1000>;

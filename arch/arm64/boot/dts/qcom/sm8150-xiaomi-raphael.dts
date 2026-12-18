@@ -915,8 +915,9 @@
 };
 
 /*
- * USB.  A 2.0 high-speed peripheral port is what the debug console and the
- * network link use.  The USB3/DP combo PHY needs a module that is not
+ * USB.  The port is wired for high speed only.  It starts as a peripheral,
+ * for the debug console and the network link, and follows the Type-C port
+ * from there.  The USB3/DP combo PHY needs a module that is not
  * available in the initramfs, and leaving it in the DWC3 PHY list makes the
  * controller defer forever, so only the HS PHY is wired up.
  *
@@ -932,10 +933,55 @@
 };
 
 &usb_1_dwc3 {
-	dr_mode = "peripheral";
+	dr_mode = "otg";
+	usb-role-switch;
+	role-switch-default-mode = "peripheral";
 	maximum-speed = "high-speed";
 	phys = <&usb_1_hsphy>;
 	phy-names = "usb2-phy";
+};
+
+&usb_1_dwc3_hs {
+	remote-endpoint = <&typec_hs>;
+};
+
+/*
+ * Type-C.  Power delivery stays off: the charger does not know about PD
+ * contracts, and the fast charging that it does needs QC over D+/D-.
+ */
+&pm8150b_typec {
+	vdd-pdphy-supply = <&vdd_pdphy>;
+	wakeup-source;
+	status = "okay";
+
+	connector {
+		compatible = "usb-c-connector";
+		power-role = "dual";
+		data-role = "dual";
+		try-power-role = "sink";
+		pd-disable;
+		typec-power-opmode = "default";
+		vbus-supply = <&pm8150b_vbus>;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+
+				typec_hs: endpoint {
+					remote-endpoint = <&usb_1_dwc3_hs>;
+				};
+			};
+		};
+	};
+};
+
+&pm8150b_vbus {
+	regulator-min-microamp = <3000000>;
+	regulator-max-microamp = <3000000>;
+	status = "okay";
 };
 
 &usb_1_hsphy {

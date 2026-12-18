@@ -82,6 +82,12 @@ properties:
   "#cooling-cells":
     const: 2
 
+  qcom,typec-port:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description:
+      The Type-C port controller that makes the USB PD contracts.  Without
+      it the input current only depends on BC1.2 and Quick Charge.
+
   charge-pump-supply:
     description:
       Phandle to the SMB1390 charge pump's regulator, see

@@ -1616,3 +1616,4 @@
 };
 
 #include "sm8150-xiaomi-raphael-audio.dtsi"
+#include "sm8150-xiaomi-raphael-platform.dtsi"

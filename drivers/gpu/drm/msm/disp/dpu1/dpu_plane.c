@@ -10,6 +10,7 @@
 #include <linux/debugfs.h>
 #include <linux/dma-buf.h>
 #include <linux/dma-fence.h>
+#include <linux/of.h>
 #include <linux/seq_buf.h>
 #include <linux/sync_file.h>
 
@@ -20,6 +21,7 @@
 #include <drm/drm_framebuffer.h>
 #include <drm/drm_gem_atomic_helper.h>
 #include <drm/drm_property.h>
+#include <drm/msm_dpu.h>
 
 #include <linux/soc/qcom/ubwc.h>
 
@@ -2144,6 +2146,7 @@ static struct drm_plane *dpu_plane_init_common(struct drm_device *dev,
 					       uint32_t num_formats,
 					       enum dpu_sspp pipe)
 {
+	unsigned int zpos_max = DPU_ZPOS_MAX;
 	static const u32 sde_rgb10[] = {
 		DRM_FORMAT_ABGR2101010, DRM_FORMAT_XBGR2101010,
 		DRM_FORMAT_BGRA1010102, DRM_FORMAT_BGRX1010102,
@@ -2181,7 +2184,9 @@ static struct drm_plane *dpu_plane_init_common(struct drm_device *dev,
 
 	pdpu->catalog = kms->catalog;
 
-	ret = drm_plane_create_zpos_property(plane, 0, 0, DPU_ZPOS_MAX);
+	if (of_machine_is_compatible("xiaomi,raphael"))
+		zpos_max |= MSM_DPU_ZPOS_FINGERPRINT;
+	ret = drm_plane_create_zpos_property(plane, 0, 0, zpos_max);
 	if (ret)
 		DPU_ERROR("failed to install zpos property, rc = %d\n", ret);
 

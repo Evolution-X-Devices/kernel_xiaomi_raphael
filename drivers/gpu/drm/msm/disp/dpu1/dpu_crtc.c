@@ -2267,6 +2267,35 @@ int dpu_crtc_check_mode_changed(struct drm_crtc_state *old_crtc_state,
 	return 0;
 }
 
+static enum dpu_plane_custom_role
+dpu_crtc_plane_role(const struct drm_plane_state *pstate)
+{
+	if (pstate->zpos & MSM_DPU_ZPOS_FINGERPRINT)
+		return DPU_PLANE_CUSTOM_FINGERPRINT_PRESSED;
+	return to_dpu_plane_state(pstate)->custom_role;
+}
+
+static void dpu_crtc_follow_fingerprint_layer(struct dpu_crtc_state *cstate)
+{
+	const struct drm_plane_state *pstate;
+	struct drm_plane *plane;
+	bool pressed = false;
+
+	drm_atomic_crtc_state_for_each_plane_state(plane, pstate, &cstate->base) {
+		if (pstate->visible &&
+		    dpu_crtc_plane_role(pstate) == DPU_PLANE_CUSTOM_FINGERPRINT_PRESSED)
+			pressed = true;
+	}
+
+	cstate->fingerprint_press_requested = pressed;
+	if (!pressed)
+		cstate->fingerprint_request = DPU_FINGERPRINT_OFF;
+	else if (cstate->fingerprint_doze)
+		cstate->fingerprint_request = DPU_FINGERPRINT_DIM_DOZE;
+	else
+		cstate->fingerprint_request = DPU_FINGERPRINT_DIM_NORMAL;
+}
+
 static int dpu_crtc_check_fingerprint_dim(struct dpu_crtc_state *cstate)
 {
 	struct drm_crtc_state *state = &cstate->base;
@@ -2308,6 +2337,9 @@ static int dpu_crtc_check_fingerprint_dim(struct dpu_crtc_state *cstate)
 			connector_state->legacy_lp_mode == DRM_CONNECTOR_LEGACY_LP_DOZE ||
 			connector_state->legacy_lp_mode == DRM_CONNECTOR_LEGACY_LP_DOZE_SUSPEND;
 
+		if (kms->fingerprint_ops->follow_layer)
+			dpu_crtc_follow_fingerprint_layer(cstate);
+
 		switch (cstate->fingerprint_request) {
 		case DPU_FINGERPRINT_OFF:
 		case DPU_FINGERPRINT_AUTH_DONE:
@@ -2345,7 +2377,7 @@ static int dpu_crtc_check_fingerprint_dim(struct dpu_crtc_state *cstate)
 
 		/* HWC splits one optical layer across both mixer halves. */
 		last = max(last, dpu_pstate->stage);
-		switch (dpu_pstate->custom_role) {
+		switch (dpu_crtc_plane_role(pstate)) {
 		case DPU_PLANE_CUSTOM_FINGERPRINT_ICON:
 			icon = min_not_zero(icon, dpu_pstate->stage);
 			icon_top = max(icon_top, dpu_pstate->stage);

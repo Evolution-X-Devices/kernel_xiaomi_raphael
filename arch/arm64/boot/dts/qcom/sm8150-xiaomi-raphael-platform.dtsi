@@ -250,6 +250,36 @@
 	type = "hot";
 };
 
+/* These clocks are needed to program the priorities of the bus masters. */
+&aggre1_noc {
+	clocks = <&gcc GCC_AGGRE_UFS_PHY_AXI_CLK>,
+		 <&gcc GCC_AGGRE_USB3_PRIM_AXI_CLK>,
+		 <&gcc GCC_AGGRE_USB3_SEC_AXI_CLK>;
+};
+
+/delete-node/ &compute_noc;
+
+&aggre2_noc {
+	reg = <0x0 0x01700000 0x0 0x40000>;
+	clocks = <&rpmhcc RPMH_IPA_CLK>;
+
+	compute_noc: interconnect-compute-noc {
+		compatible = "qcom,sm8150-compute-noc";
+		#interconnect-cells = <2>;
+		qcom,bcm-voters = <&apps_bcm_voter>;
+	};
+};
+
+&apps_smmu {
+	/* Table walks are not coherent in the 4.14 tree, despite IDR0.CTTW. */
+	/delete-property/ dma-coherent;
+
+	interconnects = <&gem_noc MASTER_AMPSS_M0 QCOM_ICC_TAG_ACTIVE_ONLY
+			 &config_noc SLAVE_IMEM_CFG QCOM_ICC_TAG_ACTIVE_ONLY>,
+			<&gem_noc MASTER_SYS_TCU QCOM_ICC_TAG_ACTIVE_ONLY
+			 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ACTIVE_ONLY>;
+};
+
 &cluster_sleep_0 {
 	/* 6724 us residency + 3263 us entry latency = 9987 us total */
 	min-residency-us = <6724>;
@@ -705,3 +735,4 @@
 };
 
 #include "sm8150-oneplus-memlat.dtsi"
+#include "sm8150-oneplus-tbu.dtsi"

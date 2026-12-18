@@ -953,7 +953,7 @@ int qti_register(struct f_qti **result, const char *name)
 	bool dpl = !strcmp(name, "dpl");
 	int ret;
 
-	if (!oneplus_sm8150_machine() || (!dpl && strcmp(name, "rmnet")))
+	if (!sm8150_android_machine() || (!dpl && strcmp(name, "rmnet")))
 		return -EINVAL;
 
 	qti = kzalloc_obj(*qti);

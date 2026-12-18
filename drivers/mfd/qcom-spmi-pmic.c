@@ -276,7 +276,7 @@ static int pmic_spmi_populate(struct spmi_device *sdev)
 	u32 reg;
 	int ret;
 
-	if (!oneplus_sm8150_machine())
+	if (!sm8150_android_machine())
 		return devm_of_platform_populate(dev);
 
 	if (!strcmp(dev_name(dev), "spmi0-00") &&

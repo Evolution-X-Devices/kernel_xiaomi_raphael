@@ -1229,7 +1229,7 @@ struct file *pidfs_alloc_file(struct pid *pid, unsigned int flags)
 void __init pidfs_init(void)
 {
 	/* The legacy Android memory killer treats HUP as a socket close. */
-	if (oneplus_sm8150_machine())
+	if (sm8150_android_machine())
 		pidfd_reaped_events &= ~EPOLLHUP;
 
 	if (rhashtable_init(&pidfs_ino_ht, &pidfs_ino_ht_params))

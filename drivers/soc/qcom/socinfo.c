@@ -1064,11 +1064,11 @@ static int qcom_socinfo_probe(struct platform_device *pdev)
 	}
 
 	/* The OnePlus sensor registry selects its configuration by MTP subtype. */
-	if (oneplus_sm8150_machine() &&
+	if (sm8150_android_machine() &&
 	    item_size >= offsetofend(struct socinfo, nproduct_id) &&
 	    !SOCINFO_MAJOR(le32_to_cpu(info->fmt)) &&
 	    SOCINFO_MINOR(le32_to_cpu(info->fmt)) >= 13 &&
-	    le32_to_cpu(info->hw_plat) == QCOM_BOARD_ID_MTP)
+	    (le32_to_cpu(info->hw_plat) == QCOM_BOARD_ID_MTP || !oneplus_sm8150_machine()))
 		qs->attr.custom_attr_group = &oneplus_socinfo_group;
 
 	qs->soc_dev = soc_device_register(&qs->attr);

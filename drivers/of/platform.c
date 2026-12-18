@@ -571,7 +571,7 @@ static const struct of_dev_auxdata * __init of_guacamole_auxdata(void)
 	unsigned int i, count = 0;
 	struct resource res;
 
-	if (!oneplus_sm8150_machine())
+	if (!sm8150_android_machine())
 		return NULL;
 
 	for (i = 0; i < ARRAY_SIZE(guacamole_legacy_devices); i++) {

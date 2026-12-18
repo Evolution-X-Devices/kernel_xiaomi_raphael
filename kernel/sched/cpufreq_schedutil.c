@@ -864,7 +864,7 @@ static struct attribute *sugov_attrs[] = {
 
 static umode_t sugov_visible(struct kobject *kobj, struct attribute *attr, int n)
 {
-	return attr == &rate_limit_us.attr || oneplus_sm8150_machine() ? attr->mode : 0;
+	return attr == &rate_limit_us.attr || sm8150_android_machine() ? attr->mode : 0;
 }
 
 static const struct attribute_group sugov_group = {

@@ -279,7 +279,7 @@ static int __init qcom_subsys_modem_init(void)
 {
 	int ret;
 
-	if (!oneplus_sm8150_machine())
+	if (!sm8150_android_machine())
 		return 0;
 
 	ret = bus_register(&qcom_subsys_modem_bus);

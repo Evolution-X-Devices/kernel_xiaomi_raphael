@@ -308,7 +308,7 @@ static int qrtr_tx_notify(struct qrtr_tx_flow *flow, struct sock *sk,
 	struct sk_buff *skb;
 	struct qrtr_cb *cb;
 
-	if (sk->sk_kern_sock || !oneplus_sm8150_machine())
+	if (sk->sk_kern_sock || !sm8150_android_machine())
 		return -EAGAIN;
 
 	/* Keep one notification per port without pinning a closed socket. */
@@ -1187,7 +1187,7 @@ static int __qrtr_bind(struct socket *sock,
 		qrtr_port_remove(ipc);
 	ipc->us.sq_port = port;
 	ipc->passive_ctrl = passive;
-	ipc->del_scope = oneplus_sm8150_machine() && port != QRTR_PORT_CTRL ?
+	ipc->del_scope = sm8150_android_machine() && port != QRTR_PORT_CTRL ?
 			 QRTR_DEL_LOCAL : QRTR_DEL_ALL;
 
 	sock_reset_flag(sk, SOCK_ZAPPED);

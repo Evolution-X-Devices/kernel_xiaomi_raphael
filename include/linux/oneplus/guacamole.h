@@ -17,8 +17,9 @@ static inline bool oneplus_sm8150_machine(void)
 
 /*
  * Boards running an Android vendor built for the 4.14 SM8150 kernel. They
- * share the Adreno driver and SDE composer interfaces, but not the OnePlus
- * peripherals and bootloader behaviour that oneplus_sm8150_machine() covers.
+ * share the Adreno driver, SDE composer and modem interfaces, but not the
+ * OnePlus peripherals and bootloader behaviour that oneplus_sm8150_machine()
+ * covers.
  */
 static inline bool sm8150_android_machine(void)
 {

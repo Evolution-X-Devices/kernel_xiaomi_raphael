@@ -1152,7 +1152,7 @@ static int qcom_pas_probe(struct platform_device *pdev)
 	enum qcom_pas_legacy_dsp legacy_dsp = QCOM_PAS_LEGACY_NONE;
 	const struct qcom_pas_data *desc;
 	struct device_node *np = pdev->dev.of_node;
-	bool guacamole = oneplus_sm8150_machine();
+	bool guacamole = sm8150_android_machine();
 	bool guacamole_slpi = guacamole &&
 		of_device_is_compatible(np, "qcom,sm8150-slpi-pas");
 	struct qcom_pas *pas;

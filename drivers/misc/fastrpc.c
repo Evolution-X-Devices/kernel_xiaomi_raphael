@@ -4099,7 +4099,7 @@ static int fastrpc_init(void)
 		return -ENOMEM;
 	}
 
-	fastrpc_legacy_enabled = oneplus_sm8150_machine();
+	fastrpc_legacy_enabled = sm8150_android_machine();
 	if (fastrpc_legacy_enabled) {
 		for (; i < ARRAY_SIZE(fastrpc_legacy_devices); i++) {
 			ret = misc_register(&fastrpc_legacy_devices[i].miscdev);

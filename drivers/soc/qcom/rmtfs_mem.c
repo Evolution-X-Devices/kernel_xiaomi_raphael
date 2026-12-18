@@ -99,7 +99,7 @@ static int qcom_rmtfs_uio_register(struct qcom_rmtfs_mem *mem, bool guard_pages)
 	mem->uio.mem[0].size = mem->size;
 	mem->uio.mem[0].memtype = UIO_MEM_PHYS;
 
-	if (oneplus_sm8150_machine()) {
+	if (sm8150_android_machine()) {
 		pdev = qcom_rmtfs_uio_guacamole_parent();
 		if (IS_ERR(pdev))
 			return PTR_ERR(pdev);

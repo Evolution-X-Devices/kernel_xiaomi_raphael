@@ -40,7 +40,6 @@ properties:
 required:
   - compatible
   - oneplus,uart
-  - sw-ctrl-gpios
   - vdd-core-supply
   - vdd-ldo-supply
   - vdd-pa-supply

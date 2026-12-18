@@ -35,11 +35,23 @@
 #define MCS_ERR_FG		0xe1
 #define MCS_ERR_FG_MASK		0xe2
 
+/*
+ * Stock raphael ships two EA8076 configurations that share every command but
+ * the oscillator trim, and pulse VSYNC for a different number of lines. The
+ * bootloader names the fitted one on the command line.
+ */
+struct ea8076_variant {
+	const char *bootloader_name;
+	const struct drm_display_mode *mode;
+	u8 osc;
+};
+
 struct ea8076 {
 	struct drm_panel panel;
 	struct mipi_dsi_device *dsi;
 	struct gpio_desc *reset_gpio;
 	struct regulator_bulk_data *supplies;
+	const struct ea8076_variant *variant;
 };
 
 static const struct regulator_bulk_data ea8076_supplies[] = {
@@ -166,6 +178,56 @@ static void ea8076_off(struct ea8076 *ctx)
 	mipi_dsi_msleep(&dsi_ctx, 120);
 }
 
+static int ea8076_raphael_on(struct ea8076 *ctx)
+{
+	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
+
+	/* Sleep Out */
+	mipi_dsi_dcs_exit_sleep_mode_multi(&dsi_ctx);
+	mipi_dsi_msleep(&dsi_ctx, 10);
+
+	/* TE OUT (Vsync On) and DBV Smooth Transition */
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MCS_PASSWD1, 0x5a, 0x5a);
+	mipi_dsi_dcs_set_tear_on_multi(&dsi_ctx, MIPI_DSI_DCS_TEAR_MODE_VBLANK);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MCS_UNKNOWN_B7, 0x01, 0x4b);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MCS_PASSWD1, 0xa5, 0xa5);
+
+	/* Page Address Set */
+	mipi_dsi_dcs_set_page_address_multi(&dsi_ctx, 0x0000, 0x0923);
+
+	/* Oscillator and OFC */
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MCS_PASSWD1, 0x5a, 0x5a);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MCS_PASSWD2, 0x5a, 0x5a);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MCS_ADDR_SHIFT, 0x23);
+	mipi_dsi_dcs_write_var_seq_multi(&dsi_ctx, MCS_BIAS_CURRENT_CTRL,
+					 ctx->variant->osc);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MCS_OFC, 0x11, 0x55, 0xa6,
+				     0x75, 0xa3, 0xb9, 0xa1, 0x4a, 0x00, 0x1a,
+				     0xb8);
+
+	/* Err_FG Setting */
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MCS_ERR_FG, 0x00, 0x00, 0x02,
+				     0x02, 0x42, 0x02);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MCS_ERR_FG_MASK, 0x00, 0x00,
+				     0x00, 0x00, 0x00, 0x00);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MCS_ADDR_SHIFT, 0x0c);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MCS_ERR_FG, 0x19);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MCS_PASSWD1, 0xa5, 0xa5);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MCS_PASSWD2, 0xa5, 0xa5);
+
+	/* Brightness Control */
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_WRITE_CONTROL_DISPLAY,
+				     0x20);
+	mipi_dsi_dcs_set_display_brightness_multi(&dsi_ctx, 0x0000);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_WRITE_POWER_SAVE, 0x00);
+	mipi_dsi_msleep(&dsi_ctx, 67);
+
+	/* Display On */
+	mipi_dsi_dcs_set_display_on_multi(&dsi_ctx);
+
+	return dsi_ctx.accum_err;
+}
+
 static int ea8076_prepare(struct drm_panel *panel)
 {
 	struct ea8076 *ctx = to_ea8076(panel);
@@ -177,7 +239,7 @@ static int ea8076_prepare(struct drm_panel *panel)
 
 	ea8076_reset(ctx);
 
-	ret = ea8076_on(ctx);
+	ret = ctx->variant ? ea8076_raphael_on(ctx) : ea8076_on(ctx);
 	if (ret < 0) {
 		gpiod_set_value_cansleep(ctx->reset_gpio, 1);
 		regulator_bulk_disable(ARRAY_SIZE(ea8076_supplies), ctx->supplies);
@@ -214,10 +276,48 @@ static const struct drm_display_mode ea8076_mode = {
 	.type = DRM_MODE_TYPE_DRIVER,
 };
 
+static const struct drm_display_mode ea8076_global_mode = {
+	.clock = (1080 + 64 + 20 + 64) * (2340 + 64 + 27 + 64) * 60 / 1000,
+	.hdisplay = 1080,
+	.hsync_start = 1080 + 64,
+	.hsync_end = 1080 + 64 + 20,
+	.htotal = 1080 + 64 + 20 + 64,
+	.vdisplay = 2340,
+	.vsync_start = 2340 + 64,
+	.vsync_end = 2340 + 64 + 27,
+	.vtotal = 2340 + 64 + 27 + 64,
+	.width_mm = 68,
+	.height_mm = 147,
+	.type = DRM_MODE_TYPE_DRIVER,
+};
+
+static const struct ea8076_variant ea8076_variants[] = {
+	{ "dsi_ss_fhd_ea8076_global_cmd_display", &ea8076_global_mode, 0x11 },
+	{ "dsi_ss_fhd_ea8076_cmd_display", &ea8076_mode, 0x0f },
+};
+
+static const struct ea8076_variant *ea8076_find_variant(void)
+{
+	const char *bootargs;
+	int i;
+
+	if (!of_chosen || of_property_read_string(of_chosen, "bootargs", &bootargs))
+		return NULL;
+
+	for (i = 0; i < ARRAY_SIZE(ea8076_variants); i++)
+		if (strstr(bootargs, ea8076_variants[i].bootloader_name))
+			return &ea8076_variants[i];
+
+	return NULL;
+}
+
 static int ea8076_get_modes(struct drm_panel *panel,
 			    struct drm_connector *connector)
 {
-	return drm_connector_helper_get_modes_fixed(connector, &ea8076_mode);
+	struct ea8076 *ctx = to_ea8076(panel);
+
+	return drm_connector_helper_get_modes_fixed(connector,
+			ctx->variant ? ctx->variant->mode : &ea8076_mode);
 }
 
 static const struct drm_panel_funcs ea8076_panel_funcs = {
@@ -301,6 +401,10 @@ static int ea8076_probe(struct mipi_dsi_device *dsi)
 	if (IS_ERR(ctx->reset_gpio))
 		return dev_err_probe(dev, PTR_ERR(ctx->reset_gpio),
 				     "Failed to get reset-gpios\n");
+
+	ctx->variant = ea8076_find_variant();
+	dev_info(dev, "panel variant: %s\n",
+		 ctx->variant ? ctx->variant->bootloader_name : "default");
 
 	ctx->dsi = dsi;
 	mipi_dsi_set_drvdata(dsi, ctx);

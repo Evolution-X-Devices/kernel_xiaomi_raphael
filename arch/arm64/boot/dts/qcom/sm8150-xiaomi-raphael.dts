@@ -1006,3 +1006,82 @@
 	 */
 	dpdm-supply = <&usb_1_hsphy>;
 };
+
+/*
+ * Adreno 640, driven by KGSL for the Android vendor's GL and Vulkan blobs.
+ * Bandwidth votes per frequency follow the SM8150 v2 table of the 4.14 tree.
+ */
+&gmu {
+	status = "okay";
+};
+
+&gpu {
+	interconnects = <&gem_noc MASTER_GRAPHICS_3D QCOM_ICC_TAG_ALWAYS
+			 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ALWAYS>,
+			<&gem_noc MASTER_AMPSS_M0 QCOM_ICC_TAG_ALWAYS
+			 &config_noc SLAVE_GRAPHICS_3D_CFG QCOM_ICC_TAG_ALWAYS>;
+	interconnect-names = "gfx-mem", "cpu-cfg";
+
+	qcom,bus-table-ddr = <0 795000 1195000 1799000 2183000 2719000
+			      3067000 4063000 5407000 6215000 7211000 8363000>;
+	qcom,gpu-quirk-secvid-set-once;
+	qcom,throttle-pwrlevel = <0>;
+	qcom,tzone-names = "gpuss-0-usr", "gpuss-1-usr";
+
+	status = "okay";
+};
+
+&gpu_opp_table {
+	compatible = "qcom,sm8150-adreno-opp-table", "operating-points-v2";
+
+	opp-675000000 {
+		opp-peak-kBps = <8363000 0>;
+		opp-supported-hw = <0x3>;
+		qcom,bus-freq = <11>;
+		qcom,bus-min = <11>;
+		qcom,bus-max = <11>;
+	};
+
+	opp-585000000 {
+		opp-peak-kBps = <7211000 0>;
+		qcom,bus-freq = <10>;
+		qcom,bus-min = <9>;
+		qcom,bus-max = <11>;
+	};
+
+	opp-499200000 {
+		opp-peak-kBps = <6215000 0>;
+		qcom,bus-freq = <9>;
+		qcom,bus-min = <8>;
+		qcom,bus-max = <11>;
+	};
+
+	opp-427000000 {
+		opp-peak-kBps = <3067000 0>;
+		qcom,bus-freq = <6>;
+		qcom,bus-min = <5>;
+		qcom,bus-max = <9>;
+	};
+
+	opp-345000000 {
+		opp-peak-kBps = <2183000 0>;
+		qcom,bus-freq = <4>;
+		qcom,bus-min = <3>;
+		qcom,bus-max = <5>;
+	};
+
+	opp-257000000 {
+		opp-peak-kBps = <1799000 0>;
+		qcom,bus-freq = <3>;
+		qcom,bus-min = <2>;
+		qcom,bus-max = <4>;
+	};
+};
+
+&gpu_zap_shader {
+	firmware-name = "a640_zap.mdt";
+};
+
+&gpucc {
+	qcom,qmp = <&aoss_qmp>;
+};

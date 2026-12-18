@@ -1352,7 +1352,7 @@ static bool qcom_geni_serial_has_clock_ioctls(struct qcom_geni_serial_port *port
 {
 	return IS_ENABLED(CONFIG_PM) && !port->dev_data->console &&
 	       port->uport.line == 0 && port->uport.mapbase == SM8150_BT_UART_BASE &&
-	       oneplus_sm8150_machine();
+	       sm8150_android_machine();
 }
 
 static int qcom_geni_serial_arm_rx_wake(struct qcom_geni_serial_port *port,

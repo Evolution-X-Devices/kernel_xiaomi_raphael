@@ -6,6 +6,8 @@
  */
 #include <linux/bits.h>
 #include <linux/bitfield.h>
+#include <linux/cleanup.h>
+#include <linux/kstrtox.h>
 #include <linux/led-class-multicolor.h>
 #include <linux/module.h>
 #include <linux/nvmem-consumer.h>
@@ -155,12 +157,14 @@ struct lpg_channel {
  * @mcdev:		Multicolor LED class device
  * @channels:		list of channels associated with the LED
  * @num_channels:	number of @channels
+ * @breath:		playing the pattern of the Android "breath" file
  */
 struct lpg_led {
 	struct lpg *lpg;
 
 	struct led_classdev cdev;
 	struct led_classdev_mc mcdev;
+	bool breath;
 
 	unsigned int num_channels;
 	struct lpg_channel *channels[] __counted_by(num_channels);
@@ -1369,6 +1373,75 @@ static int lpg_parse_channel(struct lpg *lpg, struct device_node *np,
 	return 0;
 }
 
+/*
+ * The SM8150 Android vendor drives the notification light through a "breath"
+ * file. The pattern is the one from the 4.14 devicetree.
+ */
+#define LPG_BREATH_STEPS	27
+
+static ssize_t breath_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct led_classdev *cdev = dev_get_drvdata(dev);
+	struct lpg_led *led = container_of(cdev, struct lpg_led, cdev);
+
+	return sysfs_emit(buf, "%d\n", led->breath);
+}
+
+static ssize_t breath_store(struct device *dev, struct device_attribute *attr,
+			    const char *buf, size_t count)
+{
+	struct led_classdev *cdev = dev_get_drvdata(dev);
+	struct lpg_led *led = container_of(cdev, struct lpg_led, cdev);
+	struct led_pattern *pattern __free(kfree) = NULL;
+	bool enable;
+	int i, ret;
+
+	ret = kstrtobool(buf, &enable);
+	if (ret)
+		return ret;
+
+	guard(mutex)(&cdev->led_access);
+	if (led->breath == enable)
+		return count;
+
+	if (!enable) {
+		ret = lpg_pattern_single_clear(cdev);
+		if (ret)
+			return ret;
+		led->breath = false;
+		ret = lpg_brightness_single_set(cdev, cdev->brightness);
+		return ret ?: count;
+	}
+
+	/* 0 to 13 percent and back. Every step is followed by an instant one. */
+	pattern = kcalloc(2 * LPG_BREATH_STEPS, sizeof(*pattern), GFP_KERNEL);
+	if (!pattern)
+		return -ENOMEM;
+	for (i = 0; i < LPG_BREATH_STEPS; i++) {
+		int percent = min(i, LPG_BREATH_STEPS - 1 - i);
+
+		pattern[2 * i].brightness = cdev->max_brightness * percent / 100;
+		pattern[2 * i].delta_t = 70;
+		pattern[2 * i + 1].brightness = pattern[2 * i].brightness;
+	}
+	/* Stay off for thirty steps and at the top for two. */
+	pattern[0].delta_t = 30 * 70;
+	pattern[2 * (LPG_BREATH_STEPS / 2)].delta_t = 2 * 70;
+
+	ret = lpg_pattern_single_set(cdev, pattern, 2 * LPG_BREATH_STEPS, -1);
+	if (ret)
+		return ret;
+	led->breath = true;
+	return count;
+}
+static DEVICE_ATTR_RW(breath);
+
+static struct attribute *lpg_breath_attrs[] = {
+	&dev_attr_breath.attr,
+	NULL,
+};
+ATTRIBUTE_GROUPS(lpg_breath);
+
 static int lpg_add_led(struct lpg *lpg, struct device_node *np)
 {
 	struct led_init_data init_data = {};
@@ -1438,6 +1511,8 @@ static int lpg_add_led(struct lpg *lpg, struct device_node *np)
 		if (lpg->lut_base || lpg->lpg_chan_sdam) {
 			cdev->pattern_set = lpg_pattern_single_set;
 			cdev->pattern_clear = lpg_pattern_single_clear;
+			if (of_machine_is_compatible("xiaomi,raphael"))
+				cdev->groups = lpg_breath_groups;
 		}
 	}
 

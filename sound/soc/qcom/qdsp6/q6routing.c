@@ -27,6 +27,7 @@
 #include "q6adm.h"
 #include "q6dsp-common.h"
 #include "q6elliptic.h"
+#include "q6mius.h"
 #include "q6routing.h"
 #include "q6voice.h"
 
@@ -2680,6 +2681,8 @@ static int q6routing_put_instance_id_support(struct snd_kcontrol *kcontrol,
 	ret = q6adm_set_instance_id_support(component->dev->parent, enabled);
 	if (ret >= 0 && IS_ENABLED(CONFIG_SND_SOC_QDSP6_ELLIPTIC))
 		q6elliptic_set_instance_id_support(enabled);
+	if (ret >= 0 && IS_ENABLED(CONFIG_SND_SOC_QDSP6_MIUS))
+		q6mius_set_instance_id_support(enabled);
 	return ret;
 }
 
@@ -2724,6 +2727,11 @@ static int msm_routing_probe(struct snd_soc_component *c)
 			if (ret)
 				return ret;
 			ret = q6elliptic_add_controls(c);
+			if (ret)
+				return ret;
+		}
+		if (IS_ENABLED(CONFIG_SND_SOC_QDSP6_MIUS) && !oneplus_sm8150_machine()) {
+			ret = q6mius_add_controls(c);
 			if (ret)
 				return ret;
 		}

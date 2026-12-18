@@ -18,6 +18,7 @@ obj-$(CONFIG_SND_SOC_QDSP6_VOICE) += snd-q6voice.o
 snd-q6lsm-y := q6lsm.o q6lsm-pcm.o
 obj-$(CONFIG_SND_SOC_QDSP6_LSM) += snd-q6lsm.o
 obj-$(CONFIG_SND_SOC_QDSP6_ELLIPTIC) += q6elliptic.o
+obj-$(CONFIG_SND_SOC_QDSP6_MIUS) += q6mius.o
 
 obj-$(CONFIG_SND_SOC_QDSP6_APM) += snd-q6apm.o
 obj-$(CONFIG_SND_SOC_QDSP6_APM_DAI) += q6apm-dai.o

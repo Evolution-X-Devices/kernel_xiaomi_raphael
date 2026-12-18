@@ -3668,7 +3668,7 @@ static int qcom_scm_probe(struct platform_device *pdev)
 	if (of_property_read_bool(pdev->dev.of_node, "qcom,sdi-enabled") || !download_mode)
 		qcom_scm_disable_sdi();
 
-	scm->ps_hold_warm_reset = oneplus_sm8150_machine() &&
+	scm->ps_hold_warm_reset = sm8150_android_machine() &&
 		__qcom_scm_is_call_available(scm->dev, QCOM_SCM_SVC_PWR,
 					     QCOM_SCM_PWR_DEASSERT_PS_HOLD);
 

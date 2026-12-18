@@ -203,7 +203,7 @@ static int qcom_pon_reboot_notify(struct notifier_block *nb,
 							PON_POWER_OFF_WARM_RESET);
 		} else if (reboot_mode == REBOOT_WARM || oops_in_progress || bootloader) {
 			/* Use the SCM PS_HOLD path that preserves the PON mode. */
-			if (bootloader && oneplus_sm8150_machine())
+			if (bootloader && sm8150_android_machine())
 				reboot_mode = REBOOT_WARM;
 			ret = qcom_pon_set_ps_hold_type(pon,
 							PON_POWER_OFF_WARM_RESET);
@@ -533,7 +533,7 @@ static int qcom_pon_probe(struct platform_device *pdev)
 		return error;
 
 	/* The companion PMICs only supply Gen2 reset reasons. */
-	if (oneplus_sm8150_machine() &&
+	if (sm8150_android_machine() &&
 	    (of_device_is_compatible(pdev->dev.parent->of_node, "qcom,pm8150b") ||
 	     of_device_is_compatible(pdev->dev.parent->of_node, "qcom,pm8150l"))) {
 		qcom_pon_log_reset_reasons(pon);
@@ -566,7 +566,7 @@ static int qcom_pon_probe(struct platform_device *pdev)
 				return dev_err_probe(pon->dev, error, "PON key setup failed\n");
 		}
 
-		if (oneplus_sm8150_machine())
+		if (sm8150_android_machine())
 			qcom_pon_log_reset_reasons(pon);
 
 		/* The PMIC watchdog runs independently of the APSS timer. */
@@ -574,7 +574,7 @@ static int qcom_pon_probe(struct platform_device *pdev)
 					 pon->baseaddr + PON_PMIC_WD_RESET_S1_TIMER,
 					 wd, sizeof(wd));
 		if (!error && IS_BUILTIN(CONFIG_POWER_RESET_QCOM_PON) &&
-		    oneplus_sm8150_machine())
+		    sm8150_android_machine())
 			ramoops_boot_trace("PMIC WDT 54-57=%*ph\n", (int)sizeof(wd), wd);
 		if (error)
 			dev_warn(pon->dev, "cannot read PMIC watchdog: %d\n", error);

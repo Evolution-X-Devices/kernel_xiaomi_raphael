@@ -133,6 +133,26 @@
 		vdd-pa-supply = <&vreg_l2c_1p3>;
 	};
 
+	popup-motor {
+		compatible = "xiaomi,raphael-popup-motor";
+		pwms = <&pm8150l_lpg 4 1000000>;
+		dir-gpios = <&tlmm 9 GPIO_ACTIVE_HIGH>;
+		mode-gpios = <&tlmm 21 GPIO_ACTIVE_HIGH>,
+			     <&tlmm 33 GPIO_ACTIVE_HIGH>;
+		power-gpios = <&tlmm 130 GPIO_ACTIVE_HIGH>;
+		sleep-gpios = <&tlmm 35 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&popup_motor_default>, <&popup_motor_pwm>;
+		pinctrl-names = "default";
+
+		xiaomi,step-mode = <2>;
+		xiaomi,ramp-up-period-ns = <625000>;
+		xiaomi,ramp-up-ms = <50>;
+		xiaomi,high-period-ns = <52083>;
+		xiaomi,high-ms = <720>;
+		xiaomi,ramp-down-period-ns = <625000>;
+		xiaomi,ramp-down-ms = <50>;
+	};
+
 	smp2p-sleepstate {
 		compatible = "qcom,sm8150-smp2p-sleepstate";
 		interrupts-extended = <&slpi_sleepstate_in 0 IRQ_TYPE_EDGE_RISING>;
@@ -582,6 +602,36 @@
 	 * pull-up on the active state; keep that, since the controller
 	 * samples the IRQ line during reset to pick its I2C address.
 	 */
+	fp_int_default: fp-int-default-state {
+		pins = "gpio118";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	popup_motor_default: popup-motor-default-state {
+		pins = "gpio9", "gpio21", "gpio33", "gpio35", "gpio130";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	popup_sensor_default: popup-sensor-default-state {
+		reset-pins {
+			pins = "gpio11";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+
+		int-pins {
+			pins = "gpio27";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+	};
+
 	qup_uart13_default: qup-uart13-default-state {
 		cts-rx-pins {
 			pins = "gpio43", "gpio46";
@@ -718,6 +768,17 @@
 
 		regulator-min-microamp = <500000>;
 		regulator-max-microamp = <3600000>;
+	};
+
+	/* Reads a magnet on the popup camera to tell its position. */
+	magnetometer@c {
+		compatible = "asahi-kasei,ak09970";
+		reg = <0x0c>;
+		interrupts-extended = <&tlmm 27 IRQ_TYPE_EDGE_FALLING>;
+		reset-gpios = <&tlmm 11 GPIO_ACTIVE_LOW>;
+		vdd-supply = <&vreg_l8c_1p8>;
+		pinctrl-0 = <&popup_sensor_default>;
+		pinctrl-names = "default";
 	};
 };
 
@@ -876,7 +937,7 @@
 	pinctrl-0 = <&disp_te_default>;
 	pinctrl-1 = <&disp_te_default>;
 
-	panel@0 {
+	panel: panel@0 {
 		compatible = "samsung,ea8076";
 		reg = <0>;
 
@@ -1455,4 +1516,101 @@
 	pinctrl-names = "default", "sleep";
 	uart-has-rtscts;
 	status = "okay";
+};
+
+/* Step clock of the popup camera motor. */
+&pm8150l_lpg {
+	status = "okay";
+};
+
+&pm8150l_gpios {
+	popup_motor_pwm: popup-motor-pwm-state {
+		pins = "gpio10";
+		function = PMIC_GPIO_FUNC_FUNC1;
+		power-source = <1>;
+		bias-disable;
+		drive-push-pull;
+		output-low;
+		qcom,drive-strength = <PMIC_GPIO_STRENGTH_LOW>;
+	};
+};
+
+&soc {
+	/* The vendor policy labels the sensor by this path. */
+	goodix_fp {
+		compatible = "xiaomi,raphael-fingerprint";
+		interrupts-extended = <&tlmm 118 IRQ_TYPE_EDGE_RISING>;
+		enable-gpios = <&tlmm 125 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&tlmm 37 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&fp_int_default>;
+		pinctrl-names = "default";
+		panel = <&panel>;
+		wakeup-source;
+	};
+};
+
+&spmi_bus {
+	pmic@3 {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		haptics@c000 {
+			compatible = "qcom,pm8150b-haptics";
+			reg = <0xc000>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			interrupts = <3 0xc0 0 IRQ_TYPE_EDGE_BOTH>,
+				     <3 0xc0 1 IRQ_TYPE_EDGE_BOTH>;
+			interrupt-names = "short-circuit", "play";
+			qcom,actuator-erm;
+			qcom,lra-period-us = <6667>;
+			qcom,vmax-microvolt = <3000000>;
+			qcom,motor-vmax-microvolt = <3000000>;
+
+			effect@0 {
+				reg = <0>;
+				qcom,waveform = [3e 3e 3e];
+				qcom,lra-period-us = <6667>;
+				qcom,vmax-microvolt = <3000000>;
+				qcom,brake-pattern = [01 00 00 00];
+			};
+
+			effect@1 {
+				reg = <1>;
+				qcom,waveform = [7e 7e 02 02 02 02 02 02];
+				qcom,lra-period-us = <7143>;
+				qcom,vmax-microvolt = <3000000>;
+				qcom,waveform-repeat = <2>;
+			};
+
+			effect@2 {
+				reg = <2>;
+				qcom,waveform = [7e 7e];
+				qcom,lra-period-us = <4000>;
+				qcom,vmax-microvolt = <3000000>;
+			};
+
+			effect@3 {
+				reg = <3>;
+				qcom,waveform = [7e 7e 7e];
+				qcom,lra-period-us = <6667>;
+				qcom,vmax-microvolt = <3000000>;
+			};
+
+			effect@4 {
+				reg = <4>;
+				qcom,waveform = [7e 7e];
+				qcom,lra-period-us = <5000>;
+				qcom,vmax-microvolt = <3000000>;
+			};
+
+			effect@5 {
+				reg = <5>;
+				qcom,waveform = [7e 7e 7e];
+				qcom,lra-period-us = <6667>;
+				qcom,vmax-microvolt = <3000000>;
+				qcom,brake-pattern = [03 00 00 00];
+			};
+		};
+	};
 };

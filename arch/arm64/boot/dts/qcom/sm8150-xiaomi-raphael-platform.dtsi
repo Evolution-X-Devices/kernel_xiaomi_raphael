@@ -463,6 +463,31 @@
 	};
 };
 
+/* Both LEDs of the rear flash. */
+&pm8150l_flash {
+	status = "okay";
+
+	rear_flash0: led-0 {
+		color = <LED_COLOR_ID_WHITE>;
+		function = LED_FUNCTION_FLASH;
+		function-enumerator = <0>;
+		led-sources = <1>;
+		led-max-microamp = <500000>;
+		flash-max-microamp = <1500000>;
+		flash-max-timeout-us = <1280000>;
+	};
+
+	rear_flash1: led-1 {
+		color = <LED_COLOR_ID_WHITE>;
+		function = LED_FUNCTION_FLASH;
+		function-enumerator = <1>;
+		led-sources = <2>;
+		led-max-microamp = <500000>;
+		flash-max-microamp = <1500000>;
+		flash-max-timeout-us = <1280000>;
+	};
+};
+
 &pm8150l_lpg {
 	#address-cells = <1>;
 	#size-cells = <0>;

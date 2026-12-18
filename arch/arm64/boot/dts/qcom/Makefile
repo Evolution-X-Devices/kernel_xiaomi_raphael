@@ -4,6 +4,10 @@ dtb-$(CONFIG_ARCH_QCOM)	+= sm8150-oneplus-guacamole.dtb
 DTC_FLAGS_sm8150-oneplus-guacamole += -@
 dtb-$(CONFIG_ARCH_QCOM)	+= sm8150-oneplus-guacamoleb.dtb
 DTC_FLAGS_sm8150-oneplus-guacamoleb += -@
+else ifeq ($(CONFIG_MACH_XIAOMI_RAPHAEL),y)
+dtb-$(CONFIG_ARCH_QCOM)	+= sm8150-xiaomi-raphael.dtb
+DTC_FLAGS_sm8150-xiaomi-raphael += -@
+dtb-$(CONFIG_ARCH_QCOM)	+= sm8150-xiaomi-raphael-overlay.dtbo
 else
 dtb-$(CONFIG_ARCH_QCOM)	+= apq8016-sbc.dtb
 

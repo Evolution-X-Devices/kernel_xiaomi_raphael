@@ -249,7 +249,7 @@ static int goodix_parse_dt(struct device *dev,
 }
 #endif
 
-int goodix_i2c_test(struct goodix_ts_device *dev)
+static int goodix_i2c_test(struct goodix_ts_device *dev)
 {
 #define TEST_ADDR  0x4100
 #define TEST_LEN   1
@@ -308,7 +308,7 @@ static int goodix_ts_dev_confirm(struct goodix_ts_device *ts_dev)
  * @len: bytes to read
  * return: 0 - read ok, < 0 - i2c transter error
  */
-int goodix_i2c_read_trans(struct goodix_ts_device *dev, unsigned int reg,
+static int goodix_i2c_read_trans(struct goodix_ts_device *dev, unsigned int reg,
 	unsigned char *data, unsigned int len)
 {
 	struct i2c_client *client = to_i2c_client(dev->dev);
@@ -382,7 +382,7 @@ read_exit:
  * @len: bytes to write
  * return: 0 - write ok; < 0 - i2c transter error.
  */
-int goodix_i2c_write_trans(struct goodix_ts_device *dev, unsigned int reg,
+static int goodix_i2c_write_trans(struct goodix_ts_device *dev, unsigned int reg,
 		unsigned char *data, unsigned int len)
 {
 	struct i2c_client *client = to_i2c_client(dev->dev);
@@ -531,7 +531,7 @@ exit:
  * @len: bytes to write
  * return: 0 - write ok; < 0 - i2c transter error.
  */
-int goodix_i2c_write(struct goodix_ts_device *dev, unsigned int reg,
+static int goodix_i2c_write(struct goodix_ts_device *dev, unsigned int reg,
 		unsigned char *data, unsigned int len)
 {
 	int r = -EINVAL;
@@ -557,7 +557,7 @@ exit:
  * @len: bytes to read
  * return: 0 - read ok, < 0 - i2c transter error
  */
-int goodix_i2c_read(struct goodix_ts_device *dev, unsigned int reg,
+static int goodix_i2c_read(struct goodix_ts_device *dev, unsigned int reg,
 	unsigned char *data, unsigned int len)
 {
 	int r = -EINVAL;
@@ -573,61 +573,6 @@ exit:
 		ts_err("failed enable doze :0x%04x", reg);
 
 	return r;
-}
-
-/**
- * goodix_i2c_write_trans_once
- * write device register through i2c bus, no retry
- * @dev: pointer to device data
- * @addr: register address
- * @data: write buffer
- * @len: bytes to write
- * return: 0 - write ok; < 0 - i2c transter error.
- */
-int goodix_i2c_write_trans_once(struct goodix_ts_device *dev, unsigned int reg,
-		unsigned char *data, unsigned int len)
-{
-	struct i2c_client *client = to_i2c_client(dev->dev);
-	unsigned int pos = 0, transfer_length = 0;
-	unsigned int address = reg;
-	unsigned char put_buf[64];
-	struct i2c_msg msg = {
-			.addr = client->addr,
-			.flags = !I2C_M_RD,
-	};
-
-	if (likely(len + TS_ADDR_LENGTH < sizeof(put_buf))) {
-		/* code optimize,use stack memory*/
-		msg.buf = &put_buf[0];
-	} else {
-		msg.buf = kmalloc(len + TS_ADDR_LENGTH > I2C_MAX_TRANSFER_SIZE
-				? I2C_MAX_TRANSFER_SIZE : len + TS_ADDR_LENGTH,
-				GFP_KERNEL);
-		if (msg.buf == NULL) {
-			ts_err("Malloc failed");
-			return -ENOMEM;
-		}
-	}
-
-	while (pos != len) {
-		if (unlikely(len - pos > I2C_MAX_TRANSFER_SIZE - TS_ADDR_LENGTH))
-			transfer_length = I2C_MAX_TRANSFER_SIZE - TS_ADDR_LENGTH;
-		else
-			transfer_length = len - pos;
-
-		msg.buf[0] = (unsigned char)((address >> 8) & 0xFF);
-		msg.buf[1] = (unsigned char)(address & 0xFF);
-		msg.len = transfer_length + 2;
-		memcpy(&msg.buf[2], &data[pos], transfer_length);
-
-		i2c_transfer(client->adapter, &msg, 1);
-		pos += transfer_length;
-		address += transfer_length;
-	}
-
-	if (likely(len + TS_ADDR_LENGTH >= sizeof(put_buf)))
-		kfree(msg.buf);
-	return 0;
 }
 
 static void goodix_cmd_init(struct goodix_ts_device *dev,
@@ -670,7 +615,7 @@ static void goodix_cmd_init(struct goodix_ts_device *dev,
  * @cmd: pointer to command struct which cotain command data
  * Returns 0 - succeed,<0 - failed
  */
-int goodix_send_command(struct goodix_ts_device *dev,
+static int goodix_send_command(struct goodix_ts_device *dev,
 		struct goodix_ts_cmd *cmd)
 {
 	int ret;
@@ -1274,7 +1219,7 @@ exit:
  * @dev: pointer to touch device
  * Returns 0 - succeed,<0 - failed
  */
-int goodix_hw_reset(struct goodix_ts_device *dev)
+static int goodix_hw_reset(struct goodix_ts_device *dev)
 {
 	u8 data[2] = {0x00};
 	int r = 0;

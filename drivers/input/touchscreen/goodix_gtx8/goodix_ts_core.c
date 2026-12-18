@@ -292,7 +292,7 @@ const struct kobj_type *goodix_get_default_ktype(void)
 }
 EXPORT_SYMBOL_GPL(goodix_get_default_ktype);
 
-struct kobject *goodix_get_default_kobj(void)
+static struct kobject *goodix_get_default_kobj(void)
 {
 	struct kobject *kobj = NULL;
 
@@ -923,7 +923,7 @@ EXPORT_SYMBOL(goodix_ts_register_notifier);
  * @nb: notifier block to callback on events
  *	see enum ts_notify_event in goodix_ts_core.h
  */
-int goodix_ts_unregister_notifier(struct notifier_block *nb)
+static int goodix_ts_unregister_notifier(struct notifier_block *nb)
 {
 	return blocking_notifier_chain_unregister(&ts_notifier_list, nb);
 }
@@ -1435,7 +1435,7 @@ static int goodix_ts_pen_dev_config(struct goodix_ts_core *core_data)
 	return 0;
 }
 
-void goodix_ts_input_dev_remove(struct goodix_ts_core *core_data)
+static void goodix_ts_input_dev_remove(struct goodix_ts_core *core_data)
 {
 	/*
 	 * input_unregister_device() already drops the reference that
@@ -1453,7 +1453,7 @@ void goodix_ts_input_dev_remove(struct goodix_ts_core *core_data)
 	core_data->input_dev = NULL;
 }
 
-void goodix_ts_pen_dev_remove(struct goodix_ts_core *core_data)
+static void goodix_ts_pen_dev_remove(struct goodix_ts_core *core_data)
 {
 	/* Same pairing rule as goodix_ts_input_dev_remove(). */
 	input_unregister_device(core_data->pen_dev);

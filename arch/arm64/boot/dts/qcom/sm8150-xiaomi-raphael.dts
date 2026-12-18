@@ -16,7 +16,11 @@
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
+
+/* Keep the device paths the Android userspace expects under /soc. */
+#define SM8150_ANDROID_SOC_PATH
 #include "sm8150.dtsi"
+#undef SM8150_ANDROID_SOC_PATH
 #include "pm8150.dtsi"
 #include "pm8150b.dtsi"
 #include "pm8150l.dtsi"
@@ -26,31 +30,29 @@
 	compatible = "xiaomi,raphael", "qcom,sm8150";
 	chassis-type = "handset";
 
-	/*
-	 * Memory map as programmed by the bootloader.  sm8150.dtsi leaves the
-	 * size at 0 ("we expect the bootloader to fill in the size") and relies
-	 * on the board file for the real layout, so this is not optional: with
-	 * the placeholder reg the kernel gets zero bytes of RAM and dies before
-	 * it can even bring up USB.
-	 *
-	 * The ranges are the ones the UEFI image hands over:
-	 *   0x80000000 + 0x3cc00000  low DRAM  (972 MiB)
-	 *   0x100000000 + 0xc0000000  high DRAM (3 GiB)
-	 *   0xc0000000 + 0x80000000   high DRAM (2 GiB)
-	 */
-	memory@80000000 {
-		device_type = "memory";
-		reg = <0x00 0x80000000 0x00 0x3cc00000>,
-		      <0x01 0x40000000 0x00 0xc0000000>,
-		      <0x00 0xc0000000 0x00 0x80000000>;
-	};
+	/* The Android bootloader selects the DTB by these. */
+	qcom,msm-id = <339 0x20000>, <339 0x10000>;
+	qcom,board-id = <0 0>;
 
 	aliases {
 		serial0 = &uart2;
 	};
 
 	chosen {
+		bootargs = "";
 		stdout-path = "serial0:115200n8";
+	};
+
+	firmware {
+		android {
+			compatible = "android,firmware";
+			boot_devices = "soc/1d84000.ufshc";
+
+			vbmeta {
+				compatible = "android,vbmeta";
+				parts = "vbmeta,boot,system,vendor,dtbo";
+			};
+		};
 	};
 
 	vph_pwr: vph-pwr-regulator {
@@ -813,9 +815,76 @@
  * does not honour IOMMU_RESV_DIRECT, and a plain reservation does not stop
  * the hardware from issuing the reads.
  */
+/delete-node/ &rmtfs_mem;
+
 &{/reserved-memory} {
 	cont_splash_mem: memory@9c000000 {
 		reg = <0x0 0x9c000000 0x0 0x02400000>;
 		no-map;
 	};
+
+	/* Secure world memory of the CDSP. */
+	memory@a4c00000 {
+		reg = <0x0 0xa4c00000 0x0 0x3c00000>;
+		no-map;
+	};
+
+	qseecom_mem: memory@9e400000 {
+		reg = <0x0 0x9e400000 0x0 0x1400000>;
+		no-map;
+	};
+
+	ramoops@a1600000 {
+		compatible = "ramoops";
+		reg = <0x0 0xa1600000 0x0 0x400000>;
+		no-map;
+
+		record-size = <0x40000>;
+		console-size = <0x80000>;
+		pmsg-size = <0x200000>;
+	};
+};
+
+/*
+ * Xiaomi's firmware layout. The vendor tree overrides these regions of the
+ * reference memory map; the bootloader and the peripheral images rely on it.
+ */
+&tz_mem {
+	reg = <0x0 0x86200000 0x0 0x5500000>;
+};
+
+&adsp_mem {
+	reg = <0x0 0x8be00000 0x0 0x2200000>;
+};
+
+&mpss_mem {
+	reg = <0x0 0x8e000000 0x0 0x9600000>;
+};
+
+&venus_mem {
+	reg = <0x0 0x97600000 0x0 0x500000>;
+};
+
+&slpi_mem {
+	reg = <0x0 0x97b00000 0x0 0x1400000>;
+};
+
+&ipa_fw_mem {
+	reg = <0x0 0x98f00000 0x0 0x10000>;
+};
+
+&ipa_gsi_mem {
+	reg = <0x0 0x98f10000 0x0 0x5000>;
+};
+
+&gpu_mem {
+	reg = <0x0 0x98f15000 0x0 0x2000>;
+};
+
+&spss_mem {
+	reg = <0x0 0x99000000 0x0 0x100000>;
+};
+
+&cdsp_mem {
+	reg = <0x0 0x99100000 0x0 0x1400000>;
 };

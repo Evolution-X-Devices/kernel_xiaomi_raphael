@@ -331,6 +331,16 @@ config ARCH_QCOM
 	help
 	  This enables support for the ARMv8 based Qualcomm chipsets.
 
+config MACH_XIAOMI_RAPHAEL
+	bool "Xiaomi Redmi K20 Pro / Mi 9T Pro (raphael) Android boot"
+	depends on ARCH_QCOM
+	help
+	  Build only the raphael device tree and its identity overlay.
+
+	  The Android bootloader picks the first DTB that matches the SoC, so
+	  an image holding the DTBs of several SM8150 boards could start with
+	  the wrong one. Say Y when building an Android image for raphael.
+
 config ARCH_REALTEK
 	bool "Realtek Platforms"
 	select RESET_CONTROLLER

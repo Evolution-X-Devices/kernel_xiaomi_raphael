@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * The raphael bootloader refuses to start a DTB without an overlay for its
+ * board ID, and the stock overlay targets labels of the 4.14 device tree.
+ * Provide one that only carries the board identity.
+ */
+
+/dts-v1/;
+/plugin/;
+
+/ {
+	model = "RAPHAEL";
+	compatible = "qcom,sm8150-cdp", "qcom,sm8150", "qcom,cdp";
+	qcom,board-id = <40 0>;
+
+	/* Present even when empty, as the overlay code in the bootloader expects. */
+	__fixups__ {
+	};
+
+	fragment@0 {
+		target-path = "/";
+
+		__overlay__ {
+			qcom,board-id = <40 0>;
+		};
+	};
+};

@@ -2138,6 +2138,10 @@ static int register_thermal_cooling_device(struct kgsl_device *device, struct de
 	const char *name = "kgsl";
 	int ret;
 
+	/* Xiaomi's thermal service looks for the name of the 4.14 kernel. */
+	if (of_machine_is_compatible("xiaomi,raphael"))
+		name = "thermal-devfreq-0";
+
 	ret = dev_pm_qos_add_request(&device->pdev->dev, &pwr->pmqos_max_freq,
 			DEV_PM_QOS_MAX_FREQUENCY, PM_QOS_MAX_FREQUENCY_DEFAULT_VALUE);
 	if (ret < 0)

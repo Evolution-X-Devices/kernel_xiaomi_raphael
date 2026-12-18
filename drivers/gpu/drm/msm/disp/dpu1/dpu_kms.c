@@ -941,7 +941,7 @@ static int _dpu_kms_drm_obj_init(struct dpu_kms *dpu_kms, u32 hw_version)
 			return -ENOMEM;
 	}
 
-	if (oneplus_sm8150_machine()) {
+	if (sm8150_android_machine()) {
 		dev->mode_config.extra_mode_flags |= DRM_MODE_FLAG_CMD_MODE_PANEL;
 		dpu_kms->legacy_capabilities =
 			drm_property_create(dev, DRM_MODE_PROP_IMMUTABLE |
@@ -1685,7 +1685,7 @@ static int dpu_kms_init(struct drm_device *ddev)
 	}
 	dpu_kms->dev = ddev;
 
-	if (oneplus_sm8150_machine() &&
+	if (sm8150_android_machine() &&
 	    dev->parent &&
 	    of_device_is_compatible(dev->parent->of_node, "qcom,sm8150-mdss") &&
 	    !strcmp(dev_name(dev->parent), "ae00000.qcom,mdss_mdp")) {
@@ -1830,7 +1830,7 @@ static void dpu_create_mdss_compat_link(struct device *dev)
 	struct device *mdss = dev->parent;
 	struct device *soc = mdss ? mdss->parent : NULL;
 
-	if (!soc || !oneplus_sm8150_machine() ||
+	if (!soc || !sm8150_android_machine() ||
 	    !strcmp(dev_name(mdss), "ae00000.qcom,mdss_mdp"))
 		return;
 

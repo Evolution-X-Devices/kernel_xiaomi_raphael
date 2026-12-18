@@ -10,7 +10,7 @@
 
 static inline bool qcom_kgsl_enabled_for_board(void)
 {
-	return IS_ENABLED(CONFIG_QCOM_KGSL) && oneplus_sm8150_machine();
+	return IS_ENABLED(CONFIG_QCOM_KGSL) && sm8150_android_machine();
 }
 
 static inline bool qcom_kgsl_handles_gpu(const struct device_node *node)

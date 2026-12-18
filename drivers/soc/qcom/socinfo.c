@@ -917,7 +917,13 @@ static const struct socinfo *oneplus_socinfo(void)
 	return info;
 }
 
-static DEVICE_STRING_ATTR_RO(hw_platform, 0444, "MTP");
+static ssize_t hw_platform_show(struct device *dev,
+				struct device_attribute *attr, char *buf)
+{
+	/* The names of the 4.14 kernels, see also qcom_socinfo_probe(). */
+	return sysfs_emit(buf, "%s\n", oneplus_sm8150_machine() ? "MTP" : "RAPHAEL");
+}
+static DEVICE_ATTR_RO(hw_platform);
 
 static ssize_t platform_version_show(struct device *dev,
 				     struct device_attribute *attr, char *buf)
@@ -1015,7 +1021,7 @@ static DEVICE_ATTR_RO(images);
 static struct attribute *oneplus_socinfo_attrs[] = {
 	&dev_attr_pmic_model.attr,
 	&dev_attr_images.attr,
-	&dev_attr_hw_platform.attr.attr,
+	&dev_attr_hw_platform.attr,
 	&dev_attr_platform_version.attr,
 	&dev_attr_platform_subtype.attr,
 	&dev_attr_platform_subtype_id.attr,
@@ -1063,7 +1069,7 @@ static int qcom_socinfo_probe(struct platform_device *pdev)
 			return -ENOMEM;
 	}
 
-	/* The OnePlus sensor registry selects its configuration by MTP subtype. */
+	/* The sensor registry selects its configuration by platform and subtype. */
 	if (sm8150_android_machine() &&
 	    item_size >= offsetofend(struct socinfo, nproduct_id) &&
 	    !SOCINFO_MAJOR(le32_to_cpu(info->fmt)) &&

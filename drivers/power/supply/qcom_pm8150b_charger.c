@@ -32,6 +32,7 @@
 #include <linux/power_supply.h>
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
+#include <linux/sysfs.h>
 #include <linux/types.h>
 #include <linux/workqueue.h>
 
@@ -415,6 +416,7 @@ struct pm8150b_chg {
 	unsigned long		temp_jiff;	/* time of the last good sample */
 	int			temp_bad;	/* out-of-range samples in a row */
 	bool			charge_allowed;
+	bool			user_hold;	/* userspace holds charging off */
 	int			current_ua;
 	bool			current_valid;
 
@@ -1624,6 +1626,43 @@ static int chg_battery_get_property(struct power_supply *psy,
 	return rc;
 }
 
+/*
+ * The 4.14 kernel has this file, and Android's charging control writes to
+ * it.  The input stays on while charging is held off, so the phone then
+ * runs from the charger and leaves the battery alone.
+ */
+static ssize_t charging_enabled_show(struct device *dev,
+				     struct device_attribute *attr, char *buf)
+{
+	struct pm8150b_chg *chg = power_supply_get_drvdata(to_power_supply(dev));
+
+	return sysfs_emit(buf, "%d\n", !READ_ONCE(chg->user_hold));
+}
+
+static ssize_t charging_enabled_store(struct device *dev,
+				      struct device_attribute *attr,
+				      const char *buf, size_t count)
+{
+	struct pm8150b_chg *chg = power_supply_get_drvdata(to_power_supply(dev));
+	bool enable;
+	int rc;
+
+	rc = kstrtobool(buf, &enable);
+	if (rc)
+		return rc;
+
+	WRITE_ONCE(chg->user_hold, !enable);
+	mod_delayed_work(system_percpu_wq, &chg->status_work, 0);
+	return count;
+}
+static DEVICE_ATTR_RW(charging_enabled);
+
+static struct attribute *chg_battery_attrs[] = {
+	&dev_attr_charging_enabled.attr,
+	NULL
+};
+ATTRIBUTE_GROUPS(chg_battery);
+
 static int chg_usb_get_property(struct power_supply *psy,
 				enum power_supply_property psp,
 				union power_supply_propval *val)
@@ -1991,6 +2030,10 @@ static void chg_status_work(struct work_struct *work)
 			       msecs_to_jiffies(TEMP_STALE_MS)))
 			allow = false;
 	}
+
+	/* This also stops the pump below, which ignores the charge command. */
+	if (READ_ONCE(chg->user_hold))
+		allow = false;
 
 	if (allow != chg->charge_allowed) {
 		if (chg_enable(chg, allow)) {
@@ -2399,6 +2442,7 @@ static int chg_probe(struct platform_device *pdev)
 		return rc;
 
 	cfg.drv_data = chg;
+	cfg.attr_grp = chg_battery_groups;
 
 	chg->battery = devm_power_supply_register(chg->dev, &chg_battery_desc,
 						  &cfg);
@@ -2414,6 +2458,7 @@ static int chg_probe(struct platform_device *pdev)
 	if (rc < 0)
 		return rc;
 
+	cfg.attr_grp = NULL;
 	chg->usb = devm_power_supply_register(chg->dev, &chg_usb_desc, &cfg);
 	if (IS_ERR(chg->usb))
 		return dev_err_probe(chg->dev, PTR_ERR(chg->usb),
@@ -2447,7 +2492,7 @@ static void chg_remove(struct platform_device *pdev)
 
 	cancel_delayed_work_sync(&chg->detect_work);
 	cancel_delayed_work_sync(&chg->qc3_work);
-	cancel_delayed_work_sync(&chg->status_work);
+	disable_delayed_work_sync(&chg->status_work);
 	pm_relax(chg->dev);
 
 	/*

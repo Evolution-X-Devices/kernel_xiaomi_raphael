@@ -62,6 +62,8 @@ enum tcpm_transmit_type {
  * @android_dual_role:	Expose the legacy Android class for this port.
  * @internal_psy:	The charger owns the 5 V sink policy and reports this
  *			port to userspace. PPS requests require its approval.
+ * @internal_max_mv:	Highest fixed voltage to request with @internal_psy, once
+ *			the charger takes part in contracts. 0 is for 5 V only.
  * @get_vbus:	Called to read current VBUS state
  * @get_current_limit:
  *		Optional; called by the tcpm core when configured as a snk
@@ -139,6 +141,7 @@ struct tcpc_dev {
 	struct fwnode_handle *fwnode;
 	bool android_dual_role;
 	bool internal_psy;
+	u32 internal_max_mv;
 
 	int (*init)(struct tcpc_dev *dev);
 	int (*get_vbus)(struct tcpc_dev *dev);

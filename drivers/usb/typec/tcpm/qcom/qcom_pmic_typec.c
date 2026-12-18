@@ -106,6 +106,9 @@ static int qcom_pmic_typec_probe(struct platform_device *pdev)
 		sm8150_android_machine() &&
 		of_device_is_compatible(tcpm->dev->of_node, "qcom,pm8150b-typec");
 	tcpm->tcpc.internal_psy = tcpm->tcpc.android_dual_role;
+	/* Raphael's charger also takes 9 V, like it does over QC. */
+	if (tcpm->tcpc.internal_psy && of_machine_is_compatible("xiaomi,raphael"))
+		tcpm->tcpc.internal_max_mv = 9000;
 
 	bridge_dev = devm_drm_dp_hpd_bridge_alloc(tcpm->dev, to_of_node(tcpm->tcpc.fwnode));
 	if (IS_ERR(bridge_dev)) {

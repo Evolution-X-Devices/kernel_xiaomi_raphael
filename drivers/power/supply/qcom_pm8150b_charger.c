@@ -26,6 +26,7 @@
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/nvmem-consumer.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_wakeup.h>
@@ -34,6 +35,7 @@
 #include <linux/regulator/consumer.h>
 #include <linux/sysfs.h>
 #include <linux/types.h>
+#include <linux/unaligned.h>
 #include <linux/workqueue.h>
 
 /* ======================== SMB5 charger registers ======================== */
@@ -350,6 +352,18 @@
 #define FULL_SOC_RAW			255
 
 /*
+ * The 4.14 driver keeps the battery's history in a scratch area of the
+ * PMIC that survives power off: a cookie, how often the cell was charged
+ * through each eighth of its range, and the capacity it learned in mAh.
+ */
+#define FG_SDAM_COOKIE			0x80
+#define FG_SDAM_COOKIE_VAL		0xa5
+#define FG_SDAM_CYCLES			0x81
+#define FG_SDAM_CAPACITY		0x91
+#define CYCLE_BUCKETS			8
+#define CYCLE_BUCKET_SOC		(256 / CYCLE_BUCKETS)
+
+/*
  * A breakpoint of one of the battery profile's charge tables: the reading
  * in [low, high] asks for val.  The temperature tables carry decidegrees
  * Celsius, the voltage table microvolts, and all of them microamps.
@@ -446,6 +460,15 @@ struct pm8150b_chg {
 	 * wire carries, see chg_get_vbus_uv().
 	 */
 	struct iio_channel	*vbus;
+
+	/* Battery history, see chg_read_history(). */
+	struct nvmem_device	*nvmem;
+	unsigned int		full_design_uah;
+	unsigned int		full_uah;
+	u16			cycles[CYCLE_BUCKETS];
+	u8			cycle_start[CYCLE_BUCKETS];
+	bool			cycle_started[CYCLE_BUCKETS];
+	int			cycle_last;	/* bucket counted last */
 
 	/* Requested IRQs, held for the unload sequence, see chg_remove(). */
 	int			*irqs;
@@ -578,14 +601,20 @@ static int fg_get_voltage_uv(struct pm8150b_chg *chg, int *uv)
 	return 0;
 }
 
+/* State of charge, 0-255. */
+static int fg_get_raw_soc(struct pm8150b_chg *chg, unsigned int *raw)
+{
+	return fg_read_pair(chg, BATT_SOC_MONOTONIC_SOC,
+			    BATT_SOC_MONOTONIC_SOC_CP, raw);
+}
+
 /* State of charge, 0-100 %. */
 static int fg_get_soc(struct pm8150b_chg *chg, int *soc)
 {
 	unsigned int raw;
 	int rc;
 
-	rc = fg_read_pair(chg, BATT_SOC_MONOTONIC_SOC,
-			  BATT_SOC_MONOTONIC_SOC_CP, &raw);
+	rc = fg_get_raw_soc(chg, &raw);
 	if (rc < 0)
 		return rc;
 
@@ -1529,7 +1558,8 @@ static int chg_battery_get_property(struct power_supply *psy,
 				    union power_supply_propval *val)
 {
 	struct pm8150b_chg *chg = power_supply_get_drvdata(psy);
-	int rc, tmp;
+	unsigned int raw;
+	int i, rc, tmp;
 
 	switch (psp) {
 	case POWER_SUPPLY_PROP_STATUS:
@@ -1612,6 +1642,27 @@ static int chg_battery_get_property(struct power_supply *psy,
 			val->intval = POWER_SUPPLY_HEALTH_OVERHEAT;
 		else
 			val->intval = POWER_SUPPLY_HEALTH_GOOD;
+		rc = 0;
+		break;
+	case POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN:
+		val->intval = chg->full_design_uah;
+		rc = 0;
+		break;
+	case POWER_SUPPLY_PROP_CHARGE_FULL:
+		val->intval = chg->full_uah;
+		rc = 0;
+		break;
+	case POWER_SUPPLY_PROP_CHARGE_COUNTER:
+		rc = fg_get_raw_soc(chg, &raw);
+		if (!rc)
+			val->intval = mult_frac(chg->full_uah, raw, FULL_SOC_RAW);
+		break;
+	case POWER_SUPPLY_PROP_CYCLE_COUNT:
+		if (!chg->nvmem)
+			return -ENODATA;
+		for (i = 0, tmp = 0; i < CYCLE_BUCKETS; i++)
+			tmp += READ_ONCE(chg->cycles[i]);
+		val->intval = tmp / CYCLE_BUCKETS;
 		rc = 0;
 		break;
 	case POWER_SUPPLY_PROP_MODEL_NAME:
@@ -1744,6 +1795,10 @@ static enum power_supply_property chg_battery_props[] = {
 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE,
 	POWER_SUPPLY_PROP_CHARGE_TYPE,
 	POWER_SUPPLY_PROP_HEALTH,
+	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
+	POWER_SUPPLY_PROP_CHARGE_FULL,
+	POWER_SUPPLY_PROP_CHARGE_COUNTER,
+	POWER_SUPPLY_PROP_CYCLE_COUNT,
 	POWER_SUPPLY_PROP_MODEL_NAME,
 };
 
@@ -1922,6 +1977,49 @@ static void chg_qc3_work(struct work_struct *work)
 	mod_delayed_work(system_percpu_wq, &chg->status_work, 0);
 }
 
+/*
+ * Count a charge through each eighth of the range, and only once it got
+ * through half of it, the way the 4.14 driver does.  The average over the
+ * buckets is the number of full cycles.
+ */
+static void chg_count_cycles(struct pm8150b_chg *chg)
+{
+	unsigned int soc;
+	int i, rc;
+
+	if (!chg->nvmem || fg_get_raw_soc(chg, &soc))
+		return;
+
+	if (chg->status == POWER_SUPPLY_STATUS_CHARGING) {
+		i = min(soc, 255U) / CYCLE_BUCKET_SOC;
+		if (!chg->cycle_started[i] && i != chg->cycle_last) {
+			chg->cycle_started[i] = true;
+			chg->cycle_start[i] = soc;
+		}
+		return;
+	}
+	if (chg->status != POWER_SUPPLY_STATUS_FULL && chg->usb_present)
+		return;
+
+	for (i = 0; i < CYCLE_BUCKETS; i++) {
+		__le16 count = cpu_to_le16(chg->cycles[i] + 1);
+
+		if (!chg->cycle_started[i] ||
+		    soc <= chg->cycle_start[i] + CYCLE_BUCKET_SOC / 2)
+			continue;
+
+		rc = nvmem_device_write(chg->nvmem, FG_SDAM_CYCLES + i * 2,
+					sizeof(count), &count);
+		if (rc < 0) {
+			dev_warn(chg->dev, "failed to store the cycle count: %d\n", rc);
+			return;
+		}
+		WRITE_ONCE(chg->cycles[i], chg->cycles[i] + 1);
+		chg->cycle_started[i] = false;
+		chg->cycle_last = i;
+	}
+}
+
 static void chg_status_work(struct work_struct *work)
 {
 	struct pm8150b_chg *chg =
@@ -1983,6 +2081,7 @@ static void chg_status_work(struct work_struct *work)
 		chg->capacity = capacity;
 		changed = true;
 	}
+	chg_count_cycles(chg);
 
 	if (!fg_read_temp(chg, &temp)) {
 		if (!chg->temp_valid || temp != chg->temp_deci) {
@@ -2207,6 +2306,9 @@ static int chg_read_battery_limits(struct pm8150b_chg *chg)
 
 	chg->fv_uv = info->constant_charge_voltage_max_uv;
 	chg->fcc_ua = info->constant_charge_current_max_ua;
+	if (info->charge_full_design_uah > 0)
+		chg->full_design_uah = info->charge_full_design_uah;
+	chg->full_uah = chg->full_design_uah;
 
 	power_supply_put_battery_info(chg->battery, info);
 
@@ -2260,6 +2362,45 @@ static int chg_read_battery_limits(struct pm8150b_chg *chg)
 	chg->eff_fcc_ua = chg->fcc_ua;
 
 	return 0;
+}
+
+/*
+ * Take the cell's history over from the 4.14 driver.  This driver does not
+ * learn the capacity, so the last value stays in use.  Anything that the
+ * cell cannot have is ignored.
+ */
+static void chg_read_history(struct pm8150b_chg *chg)
+{
+	u8 buf[CYCLE_BUCKETS * 2];
+	unsigned int capacity_uah;
+	int i, rc;
+
+	chg->cycle_last = -1;
+	if (!chg->nvmem)
+		return;
+
+	rc = nvmem_device_read(chg->nvmem, FG_SDAM_COOKIE, 1, buf);
+	if (rc < 0 || buf[0] != FG_SDAM_COOKIE_VAL)
+		goto unused;
+
+	rc = nvmem_device_read(chg->nvmem, FG_SDAM_CAPACITY, 2, buf);
+	if (rc < 0)
+		goto unused;
+	capacity_uah = get_unaligned_le16(buf) * 1000;
+	if (capacity_uah >= chg->full_design_uah / 2 &&
+	    capacity_uah <= chg->full_design_uah / 10 * 11)
+		chg->full_uah = capacity_uah;
+
+	rc = nvmem_device_read(chg->nvmem, FG_SDAM_CYCLES, sizeof(buf), buf);
+	if (rc < 0)
+		goto unused;
+	for (i = 0; i < CYCLE_BUCKETS; i++)
+		chg->cycles[i] = get_unaligned_le16(buf + i * 2);
+	return;
+
+unused:
+	dev_info(chg->dev, "no battery history\n");
+	chg->nvmem = NULL;
 }
 
 static int chg_request_irqs(struct pm8150b_chg *chg)
@@ -2427,6 +2568,14 @@ static int chg_probe(struct platform_device *pdev)
 		chg->vbus = NULL;
 	}
 
+	/* Optional: the battery's history, see chg_read_history(). */
+	chg->nvmem = devm_nvmem_device_get(chg->dev, "history");
+	if (IS_ERR(chg->nvmem)) {
+		if (PTR_ERR(chg->nvmem) == -EPROBE_DEFER)
+			return -EPROBE_DEFER;
+		chg->nvmem = NULL;
+	}
+
 	/* Not deferrable: it enforces the temperature limits. */
 	INIT_DELAYED_WORK(&chg->status_work, chg_status_work);
 	chg->temp_jiff = jiffies;
@@ -2453,6 +2602,8 @@ static int chg_probe(struct platform_device *pdev)
 	rc = chg_read_battery_limits(chg);
 	if (rc < 0)
 		return rc;
+
+	chg_read_history(chg);
 
 	rc = chg_hw_init(chg);
 	if (rc < 0)

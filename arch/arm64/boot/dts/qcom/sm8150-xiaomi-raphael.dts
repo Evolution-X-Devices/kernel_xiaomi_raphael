@@ -621,6 +621,13 @@
 		bias-disable;
 	};
 
+	simtray_default: simtray-default-state {
+		pins = "gpio112";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
 	popup_motor_default: popup-motor-default-state {
 		pins = "gpio9", "gpio21", "gpio33", "gpio35", "gpio130";
 		function = "gpio";
@@ -1683,6 +1690,13 @@
 		pinctrl-names = "default";
 		panel = <&panel>;
 		wakeup-source;
+	};
+
+	simtray {
+		compatible = "xiaomi,simtray-status";
+		status-gpios = <&tlmm 112 GPIO_ACTIVE_HIGH>;
+		pinctrl-0 = <&simtray_default>;
+		pinctrl-names = "default";
 	};
 };
 

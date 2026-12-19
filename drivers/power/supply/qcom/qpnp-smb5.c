@@ -2111,6 +2111,15 @@ static int smb5_batt_set_prop(struct power_supply *psy,
 #endif
 	case POWER_SUPPLY_PROP_CHARGING_ENABLED:
 		rc = vote(chg->chg_disable_votable, USER_VOTER, !val->intval, 0);
+		/*
+		 * The charge pump charges the battery straight from VBUS and
+		 * doesn't follow CHARGING_ENABLE_CMD, so hold it off too.
+		 */
+		if (!chg->cp_disable_votable)
+			chg->cp_disable_votable = find_votable("CP_DISABLE");
+		if (chg->cp_disable_votable)
+			vote(chg->cp_disable_votable, USER_CHG_DISABLE_VOTER,
+				!val->intval, 0);
 		break;
 	case POWER_SUPPLY_PROP_DP_DM:
 	case POWER_SUPPLY_PROP_PARALLEL_DISABLE:

@@ -5832,10 +5832,77 @@ unlock:
 
 static DEVICE_ATTR_RW(hbm);
 
+static ssize_t doze_status_show(struct device *dev,
+	struct device_attribute *attr, char *buf)
+{
+	struct dsi_display *display = dev_get_drvdata(dev);
+
+	if (!display || !display->panel)
+		return -EINVAL;
+
+	return scnprintf(buf, PAGE_SIZE, "%d\n", display->panel->doze_enabled);
+}
+
+static DEVICE_ATTR_RO(doze_status);
+
+static ssize_t doze_mode_show(struct device *dev,
+	struct device_attribute *attr, char *buf)
+{
+	struct dsi_display *display = dev_get_drvdata(dev);
+
+	if (!display || !display->panel)
+		return -EINVAL;
+
+	return scnprintf(buf, PAGE_SIZE, "%d\n", display->panel->doze_mode);
+}
+
+static ssize_t doze_mode_store(struct device *dev,
+	struct device_attribute *attr, const char *buf, size_t count)
+{
+	struct dsi_display *display = dev_get_drvdata(dev);
+	struct dsi_panel *panel;
+	unsigned int mode;
+	bool clk_on;
+	int rc;
+
+	if (!display || !display->panel)
+		return -EINVAL;
+
+	rc = kstrtouint(buf, 10, &mode);
+	if (rc)
+		return rc;
+	if (mode > DSI_DOZE_HBM)
+		return -EINVAL;
+
+	panel = display->panel;
+	mutex_lock(&panel->panel_lock);
+	clk_on = dsi_panel_initialized(panel) && panel->doze_enabled;
+	if (clk_on) {
+		rc = dsi_display_clk_ctrl(display->dsi_clk_handle,
+					  DSI_ALL_CLKS, DSI_CLK_ON);
+		if (rc) {
+			DSI_ERR("doze: failed to enable DSI clocks, rc=%d\n", rc);
+			goto unlock;
+		}
+	}
+	rc = dsi_panel_set_doze_mode(panel, mode);
+	if (clk_on)
+		dsi_display_clk_ctrl(display->dsi_clk_handle,
+				     DSI_ALL_CLKS, DSI_CLK_OFF);
+unlock:
+	mutex_unlock(&panel->panel_lock);
+
+	return rc ? rc : count;
+}
+
+static DEVICE_ATTR_RW(doze_mode);
+
 static struct attribute *display_fs_attrs[] = {
 	&dev_attr_fod_ui.attr,
 	&dev_attr_fod_hbm.attr,
 	&dev_attr_hbm.attr,
+	&dev_attr_doze_mode.attr,
+	&dev_attr_doze_status.attr,
 	NULL,
 };
 

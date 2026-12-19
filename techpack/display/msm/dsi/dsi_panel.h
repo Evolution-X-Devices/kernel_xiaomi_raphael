@@ -119,6 +119,12 @@ struct dsi_panel_phy_props {
 	enum dsi_panel_rotation rotation;
 };
 
+/* brightness of the always-on display, as in the doze_mode node */
+enum dsi_doze_mode {
+	DSI_DOZE_LPM = 0,
+	DSI_DOZE_HBM,
+};
+
 struct dsi_backlight_config {
 	enum dsi_backlight_type type;
 	enum bl_update_flag bl_update;
@@ -305,6 +311,8 @@ struct dsi_panel {
 	struct brightness_alpha_pair *fod_dim_lut;
 	u32 fod_dim_lut_count;
 	bool hbm_mode;
+	bool doze_enabled;
+	enum dsi_doze_mode doze_mode;
 
 #if defined(CONFIG_MACH_XIAOMI_SM8150)
 	bool cphy_esd_check;
@@ -452,6 +460,8 @@ int dsi_panel_create_cmd_packets(const char *data, u32 length, u32 count,
 void dsi_panel_destroy_cmd_packets(struct dsi_panel_cmd_set *set);
 
 void dsi_panel_dealloc_cmd_packets(struct dsi_panel_cmd_set *set);
+
+int dsi_panel_set_doze_mode(struct dsi_panel *panel, enum dsi_doze_mode mode);
 
 int dsi_panel_set_fod_hbm(struct dsi_panel *panel, bool status);
 

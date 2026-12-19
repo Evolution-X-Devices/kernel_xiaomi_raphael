@@ -740,6 +740,42 @@ u32 dsi_panel_get_fod_dim_alpha(struct dsi_panel *panel)
 			panel->fod_dim_lut[i - 1].alpha, panel->fod_dim_lut[i].alpha);
 }
 
+static int dsi_panel_update_doze(struct dsi_panel *panel)
+{
+	enum dsi_cmd_set_type type = panel->doze_mode == DSI_DOZE_HBM ?
+				     DSI_CMD_SET_DOZE_HBM : DSI_CMD_SET_DOZE_LBM;
+	int rc;
+
+	rc = dsi_panel_tx_cmd_set(panel, type);
+	if (rc)
+		DSI_ERR("[%s] failed to send doze cmd %d, rc=%d\n",
+			panel->name, type, rc);
+
+	return rc;
+}
+
+/* To be called with the panel lock held and the DSI clocks on. */
+static int dsi_panel_enter_doze(struct dsi_panel *panel)
+{
+	if (panel->doze_enabled)
+		return 0;
+
+	panel->doze_enabled = true;
+
+	return dsi_panel_update_doze(panel);
+}
+
+/* The same, but without doze this only remembers the mode. */
+int dsi_panel_set_doze_mode(struct dsi_panel *panel, enum dsi_doze_mode mode)
+{
+	if (panel->doze_mode == mode)
+		return 0;
+
+	panel->doze_mode = mode;
+
+	return panel->doze_enabled ? dsi_panel_update_doze(panel) : 0;
+}
+
 int dsi_panel_set_fod_hbm(struct dsi_panel *panel, bool status)
 {
 	int rc = 0;
@@ -1920,6 +1956,8 @@ const char *cmd_set_prop_map[DSI_CMD_SET_MAX] = {
 	"qcom,mdss-dsi-qsync-off-commands",
 	"qcom,mdss-dsi-dispparam-hbm-fod-on-command",
 	"qcom,mdss-dsi-dispparam-hbm-fod-off-command",
+	"qcom,mdss-dsi-doze-hbm-command",
+	"qcom,mdss-dsi-doze-lbm-command",
 #if defined(CONFIG_MACH_XIAOMI_SM8150)
 	"mi,mdss-dsi-esd-check-read-command",
 #endif
@@ -1954,6 +1992,8 @@ const char *cmd_set_state_map[DSI_CMD_SET_MAX] = {
 	"qcom,mdss-dsi-qsync-off-commands-state",
 	"qcom,mdss-dsi-dispparam-hbm-fod-on-command-state",
 	"qcom,mdss-dsi-dispparam-hbm-fod-off-command-state",
+	"qcom,mdss-dsi-doze-hbm-command-state",
+	"qcom,mdss-dsi-doze-lbm-command-state",
 #if defined(CONFIG_MACH_XIAOMI_SM8150)
 	"mi,mdss-dsi-esd-check-read-command-state",
 #endif
@@ -4655,6 +4695,8 @@ int dsi_panel_set_lp1(struct dsi_panel *panel)
 	if (rc)
 		DSI_ERR("[%s] failed to send DSI_CMD_SET_LP1 cmd, rc=%d\n",
 		       panel->name, rc);
+	else
+		rc = dsi_panel_enter_doze(panel);
 exit:
 	mutex_unlock(&panel->panel_lock);
 	return rc;
@@ -4677,6 +4719,8 @@ int dsi_panel_set_lp2(struct dsi_panel *panel)
 	if (rc)
 		DSI_ERR("[%s] failed to send DSI_CMD_SET_LP2 cmd, rc=%d\n",
 		       panel->name, rc);
+	else
+		rc = dsi_panel_enter_doze(panel);
 exit:
 	mutex_unlock(&panel->panel_lock);
 	return rc;
@@ -4707,10 +4751,13 @@ int dsi_panel_set_nolp(struct dsi_panel *panel)
 	     panel->power_mode == SDE_MODE_DPMS_LP2))
 		dsi_pwr_panel_regulator_mode_set(&panel->power_info,
 			"ibb", REGULATOR_MODE_NORMAL);
+	panel->doze_enabled = false;
 	rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_NOLP);
 	if (rc)
 		DSI_ERR("[%s] failed to send DSI_CMD_SET_NOLP cmd, rc=%d\n",
 		       panel->name, rc);
+	else if (panel->hbm_mode)
+		dsi_panel_set_fod_hbm(panel, true);
 exit:
 	mutex_unlock(&panel->panel_lock);
 	return rc;
@@ -5122,6 +5169,8 @@ int dsi_panel_disable(struct dsi_panel *panel)
 		return rc;
 	}
 	mutex_lock(&panel->panel_lock);
+
+	panel->doze_enabled = false;
 
 	/* Avoid sending panel off commands when ESD recovery is underway */
 	if (!atomic_read(&panel->esd_recovery_pending)) {

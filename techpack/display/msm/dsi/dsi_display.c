@@ -5897,12 +5897,50 @@ unlock:
 
 static DEVICE_ATTR_RW(doze_mode);
 
+static ssize_t dc_dim_show(struct device *dev,
+	struct device_attribute *attr, char *buf)
+{
+	struct dsi_display *display = dev_get_drvdata(dev);
+
+	if (!display || !display->panel)
+		return -EINVAL;
+
+	return scnprintf(buf, PAGE_SIZE, "%d\n", display->panel->dc_dim);
+}
+
+/* The next frame changes the picture and the backlight together. */
+static ssize_t dc_dim_store(struct device *dev,
+	struct device_attribute *attr, const char *buf, size_t count)
+{
+	struct dsi_display *display = dev_get_drvdata(dev);
+	bool dc_dim;
+	int rc;
+
+	if (!display || !display->panel)
+		return -EINVAL;
+
+	rc = kstrtobool(buf, &dc_dim);
+	if (rc)
+		return rc;
+	if (dc_dim && !display->panel->dc_dim_lut)
+		return -EOPNOTSUPP;
+
+	mutex_lock(&display->panel->panel_lock);
+	display->panel->dc_dim = dc_dim;
+	mutex_unlock(&display->panel->panel_lock);
+
+	return count;
+}
+
+static DEVICE_ATTR_RW(dc_dim);
+
 static struct attribute *display_fs_attrs[] = {
 	&dev_attr_fod_ui.attr,
 	&dev_attr_fod_hbm.attr,
 	&dev_attr_hbm.attr,
 	&dev_attr_doze_mode.attr,
 	&dev_attr_doze_status.attr,
+	&dev_attr_dc_dim.attr,
 	NULL,
 };
 

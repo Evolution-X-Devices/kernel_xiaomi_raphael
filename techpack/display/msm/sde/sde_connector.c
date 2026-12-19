@@ -903,6 +903,28 @@ void sde_connector_update_fod_hbm(struct drm_connector *connector)
 	dsi_display_set_fod_ui(display, status);
 }
 
+/* Set the backlight again when DC dimming was switched on or off. */
+static void sde_connector_update_dc_dim(struct sde_connector *c_conn)
+{
+	struct dsi_display *display;
+	bool changed;
+
+	if (c_conn->connector_type != DRM_MODE_CONNECTOR_DSI)
+		return;
+
+	display = c_conn->display;
+	if (!display->panel)
+		return;
+
+	mutex_lock(&display->panel->panel_lock);
+	changed = display->panel->dc_dim_applied != display->panel->dc_dim;
+	display->panel->dc_dim_applied = display->panel->dc_dim;
+	mutex_unlock(&display->panel->panel_lock);
+
+	if (changed)
+		_sde_connector_update_bl_scale(c_conn);
+}
+
 struct sde_connector_dyn_hdr_metadata *sde_connector_get_dyn_hdr_meta(
 		struct drm_connector *connector)
 {
@@ -961,6 +983,7 @@ int sde_connector_pre_kickoff(struct drm_connector *connector)
 	SDE_EVT32_VERBOSE(connector->base.id);
 
 	sde_connector_update_fod_hbm(connector);
+	sde_connector_update_dc_dim(c_conn);
 
 	rc = c_conn->ops.pre_kickoff(connector, c_conn->display, &params);
 

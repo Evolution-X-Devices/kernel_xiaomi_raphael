@@ -310,6 +310,10 @@ struct dsi_panel {
 
 	struct brightness_alpha_pair *fod_dim_lut;
 	u32 fod_dim_lut_count;
+	struct brightness_alpha_pair *dc_dim_lut;
+	u32 dc_dim_lut_count;
+	bool dc_dim;
+	bool dc_dim_applied;	/* what the backlight was last set for */
 	bool hbm_mode;
 	bool doze_enabled;
 	enum dsi_doze_mode doze_mode;
@@ -466,6 +470,8 @@ int dsi_panel_set_doze_mode(struct dsi_panel *panel, enum dsi_doze_mode mode);
 int dsi_panel_set_fod_hbm(struct dsi_panel *panel, bool status);
 
 u32 dsi_panel_get_fod_dim_alpha(struct dsi_panel *panel);
+
+u32 dsi_panel_get_dc_dim_alpha(struct dsi_panel *panel);
 
 #if defined(CONFIG_MACH_XIAOMI_SM8150)
 int dsi_panel_set_esd_check(struct dsi_panel *panel);

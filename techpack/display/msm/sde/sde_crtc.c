@@ -1610,6 +1610,9 @@ static void _sde_crtc_blend_setup_mixer(struct drm_crtc *crtc,
 		if (cstate->fod_dim_layer)
 			_sde_crtc_setup_dim_layer_cfg(crtc, sde_crtc,
 					mixer, cstate->fod_dim_layer);
+		if (cstate->dc_dim_layer.rect.w)
+			_sde_crtc_setup_dim_layer_cfg(crtc, sde_crtc,
+					mixer, &cstate->dc_dim_layer);
 	}
 
 end:
@@ -4726,6 +4729,51 @@ static void sde_crtc_fod_atomic_check(struct sde_crtc_state *cstate,
 			pstates[plane_idx].stage++;
 }
 
+/*
+ * DC dimming darkens everything with a dim layer on top.  The one for the
+ * fingerprint area already takes the brightness into account, and the area
+ * itself has to stay bright, so there is nothing to do when that is there.
+ */
+static void sde_crtc_dc_dim_atomic_check(struct sde_crtc_state *cstate,
+		struct plane_state *pstates, int cnt)
+{
+	struct drm_display_mode *mode = &cstate->base.adjusted_mode;
+	struct dsi_display *display = get_primary_display();
+	struct sde_hw_dim_layer *dim_layer = &cstate->dc_dim_layer;
+	struct sde_kms *kms = _sde_crtc_get_kms(cstate->base.crtc);
+	uint32_t alpha, stage = 0;
+	int i;
+
+	memset(dim_layer, 0, sizeof(*dim_layer));
+
+	if (!cnt || cstate->fod_dim_layer || !display || !display->panel ||
+	    !display->drm_conn || !kms || !kms->catalog ||
+	    !(cstate->base.connector_mask & drm_connector_mask(display->drm_conn)))
+		return;
+
+	mutex_lock(&display->panel->panel_lock);
+	alpha = dsi_panel_get_dc_dim_alpha(display->panel);
+	mutex_unlock(&display->panel->panel_lock);
+	if (!alpha)
+		return;
+
+	for (i = 0; i < cnt; i++)
+		stage = max_t(uint32_t, stage, SDE_STAGE_0 + pstates[i].stage);
+	for (i = 0; i < cstate->num_dim_layers; i++)
+		stage = max(stage, cstate->dim_layer[i].stage);
+	stage++;
+	if (stage >= kms->catalog->mixer[0].sblk->maxblendstages) {
+		SDE_DEBUG("no stage left for DC dimming\n");
+		return;
+	}
+
+	dim_layer->flags = SDE_DRM_DIM_LAYER_INCLUSIVE;
+	dim_layer->stage = stage;
+	dim_layer->rect.w = mode->hdisplay;
+	dim_layer->rect.h = mode->vdisplay;
+	dim_layer->color_fill = (struct sde_mdss_color) {0, 0, 0, alpha};
+}
+
 static int _sde_crtc_check_secure_conn(struct drm_crtc *crtc,
 		struct drm_crtc_state *state, uint32_t fb_sec)
 {
@@ -5048,6 +5096,7 @@ static int _sde_crtc_atomic_check_pstates(struct drm_crtc *crtc,
 		return rc;
 
 	sde_crtc_fod_atomic_check(cstate, pstates, cnt);
+	sde_crtc_dc_dim_atomic_check(cstate, pstates, cnt);
 
 	/* assign mixer stages based on sorted zpos property */
 	rc = _sde_crtc_check_zpos(state, sde_crtc, pstates, cstate, mode, cnt);

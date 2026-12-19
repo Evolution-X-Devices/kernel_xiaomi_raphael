@@ -614,6 +614,9 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 		dsi->mode_flags |= MIPI_DSI_MODE_LPM;
 	}
 
+	if (panel->dc_dim && panel->dc_dim_lut && bl_lvl && !panel->doze_enabled)
+		bl_lvl = max(bl_lvl, panel->dc_dim_lut[panel->dc_dim_lut_count - 1].brightness);
+
 	if (panel->bl_config.bl_inverted_dbv)
 		bl_lvl = (((bl_lvl & 0xff) << 8) | (bl_lvl >> 8));
 
@@ -717,27 +720,47 @@ static u32 interpolate(uint32_t x, uint32_t xa, uint32_t xb, uint32_t ya, uint32
 	return ya - (ya - yb) * (x - xa) / (xb - xa);
 }
 
-u32 dsi_panel_get_fod_dim_alpha(struct dsi_panel *panel)
+static u32 dsi_panel_lookup_alpha(const struct brightness_alpha_pair *lut,
+				  u32 count, u32 brightness)
 {
-	u32 brightness = dsi_panel_get_backlight(panel);
-	int i;
+	u32 i;
 
-	if (!panel->fod_dim_lut)
+	if (!lut)
 		return 0;
 
-	for (i = 0; i < panel->fod_dim_lut_count; i++)
-		if (panel->fod_dim_lut[i].brightness >= brightness)
+	for (i = 0; i < count; i++)
+		if (lut[i].brightness >= brightness)
 			break;
 
 	if (i == 0)
-		return panel->fod_dim_lut[i].alpha;
+		return lut[i].alpha;
 
-	if (i == panel->fod_dim_lut_count)
-		return panel->fod_dim_lut[i - 1].alpha;
+	if (i == count)
+		return lut[i - 1].alpha;
 
-	return interpolate(brightness,
-			panel->fod_dim_lut[i - 1].brightness, panel->fod_dim_lut[i].brightness,
-			panel->fod_dim_lut[i - 1].alpha, panel->fod_dim_lut[i].alpha);
+	return interpolate(brightness, lut[i - 1].brightness, lut[i].brightness,
+			   lut[i - 1].alpha, lut[i].alpha);
+}
+
+u32 dsi_panel_get_fod_dim_alpha(struct dsi_panel *panel)
+{
+	return dsi_panel_lookup_alpha(panel->fod_dim_lut, panel->fod_dim_lut_count,
+				      dsi_panel_get_backlight(panel));
+}
+
+/*
+ * How much to darken the picture for DC dimming.  The panel itself then
+ * stays at the lowest brightness that does not need PWM.
+ */
+u32 dsi_panel_get_dc_dim_alpha(struct dsi_panel *panel)
+{
+	u32 brightness = dsi_panel_get_backlight(panel);
+
+	if (!panel->dc_dim || !brightness || panel->hbm_mode || panel->doze_enabled)
+		return 0;
+
+	return dsi_panel_lookup_alpha(panel->dc_dim_lut, panel->dc_dim_lut_count,
+				      brightness);
 }
 
 static int dsi_panel_update_doze(struct dsi_panel *panel)
@@ -2591,8 +2614,9 @@ error:
 	return rc;
 }
 
-static int dsi_panel_parse_fod_dim_lut(struct dsi_panel *panel,
-		struct dsi_parser_utils *utils)
+static int dsi_panel_parse_dim_lut(struct dsi_panel *panel,
+		struct dsi_parser_utils *utils, const char *prop,
+		struct brightness_alpha_pair **out, u32 *out_count)
 {
 	struct brightness_alpha_pair *lut;
 	u32 *array;
@@ -2601,55 +2625,40 @@ static int dsi_panel_parse_fod_dim_lut(struct dsi_panel *panel,
 	int rc;
 	int i;
 
-	len = utils->count_u32_elems(utils->data, "qcom,disp-fod-dim-lut");
-	if (len <= 0 || len % BRIGHTNESS_ALPHA_PAIR_LEN) {
-		pr_err("[%s] invalid number of elements, rc=%d\n",
-				panel->name);
-		rc = -EINVAL;
-		goto count_fail;
-	}
+	*out = NULL;
+	*out_count = 0;
+
+	len = utils->count_u32_elems(utils->data, prop);
+	if (len <= 0 || len % BRIGHTNESS_ALPHA_PAIR_LEN)
+		return -EINVAL;
 
 	array = kcalloc(len, sizeof(u32), GFP_KERNEL);
-	if (!array) {
-		pr_err("[%s] failed to allocate memory, rc=%d\n",
-				panel->name);
-		rc = -ENOMEM;
-		goto alloc_array_fail;
-	}
+	if (!array)
+		return -ENOMEM;
 
-	rc = utils->read_u32_array(utils->data,
-			"qcom,disp-fod-dim-lut", array, len);
+	rc = utils->read_u32_array(utils->data, prop, array, len);
 	if (rc) {
-		pr_err("[%s] failed to allocate memory, rc=%d\n",
-				panel->name, rc);
-		goto read_fail;
+		DSI_ERR("[%s] failed to read %s, rc=%d\n", panel->name, prop, rc);
+		goto free_array;
 	}
 
 	count = len / BRIGHTNESS_ALPHA_PAIR_LEN;
 	lut = kcalloc(count, sizeof(*lut), GFP_KERNEL);
 	if (!lut) {
 		rc = -ENOMEM;
-		goto alloc_lut_fail;
+		goto free_array;
 	}
 
 	for (i = 0; i < count; i++) {
-		struct brightness_alpha_pair *pair = &lut[i];
-		pair->brightness = array[i * BRIGHTNESS_ALPHA_PAIR_LEN + 0];
-		pair->alpha = array[i * BRIGHTNESS_ALPHA_PAIR_LEN + 1];
+		lut[i].brightness = array[i * BRIGHTNESS_ALPHA_PAIR_LEN + 0];
+		lut[i].alpha = array[i * BRIGHTNESS_ALPHA_PAIR_LEN + 1];
 	}
 
-	panel->fod_dim_lut = lut;
-	panel->fod_dim_lut_count = count;
+	*out = lut;
+	*out_count = count;
 
-alloc_lut_fail:
-read_fail:
+free_array:
 	kfree(array);
-alloc_array_fail:
-count_fail:
-	if (rc) {
-		panel->fod_dim_lut = NULL;
-		panel->fod_dim_lut_count = 0;
-	}
 	return rc;
 }
 
@@ -2736,9 +2745,14 @@ static int dsi_panel_parse_bl_config(struct dsi_panel *panel)
 	panel->bl_config.bl_inverted_dbv = utils->read_bool(utils->data,
 		"qcom,mdss-dsi-bl-inverted-dbv");
 
-	rc = dsi_panel_parse_fod_dim_lut(panel, utils);
+	rc = dsi_panel_parse_dim_lut(panel, utils, "qcom,disp-fod-dim-lut",
+				     &panel->fod_dim_lut, &panel->fod_dim_lut_count);
 	if (rc)
-		pr_err("[%s failed to parse fod dim lut\n", panel->name);
+		DSI_ERR("[%s] failed to parse fod dim lut\n", panel->name);
+
+	/* Only some panels have this one. */
+	dsi_panel_parse_dim_lut(panel, utils, "qcom,disp-dc-dim-lut",
+				&panel->dc_dim_lut, &panel->dc_dim_lut_count);
 
 	state = utils->get_property(utils->data, "qcom,bl-dsc-cmd-state", NULL);
 	if (!state || !strcmp(state, "dsi_hs_mode"))

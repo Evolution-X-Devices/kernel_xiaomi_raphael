@@ -43,6 +43,7 @@
 #include "ksud_boot.h"
 #include "feature/selinux_hide.h"
 #include "selinux/selinux.h"
+#include "policy/feature.h"
 #include "compat/kernel_compat.h"
 
 static const char KERNEL_SU_RC[] =
@@ -68,7 +69,8 @@ static const char KERNEL_SU_RC[] =
 
 	"\n";
 
-// Prefer /metadata/watchdog/ when present, else /metadata.
+// Prefer /metadata/vold, else /metadata/watchdog, else /metadata.
+#define MODULE_RC_PATH_VOLD "/metadata/vold/ksu/modules.rc"
 #define MODULE_RC_PATH_WATCHDOG "/metadata/watchdog/ksu/modules.rc"
 #define MODULE_RC_PATH_DEFAULT "/metadata/ksu/modules.rc"
 static char *module_rc_buf;
@@ -77,7 +79,12 @@ static ssize_t module_rc_pos;
 
 static struct file *open_module_rc(const char **chosen_path)
 {
-	struct file *f = filp_open(MODULE_RC_PATH_WATCHDOG, O_RDONLY, 0);
+	struct file *f = filp_open(MODULE_RC_PATH_VOLD, O_RDONLY, 0);
+	if (!IS_ERR(f)) {
+		*chosen_path = MODULE_RC_PATH_VOLD;
+		return f;
+	}
+	f = filp_open(MODULE_RC_PATH_WATCHDOG, O_RDONLY, 0);
 	if (!IS_ERR(f)) {
 		*chosen_path = MODULE_RC_PATH_WATCHDOG;
 		return f;
@@ -169,10 +176,9 @@ static struct work_struct __maybe_unused stop_init_rc_hook_work;
 static struct work_struct __maybe_unused stop_execve_hook_work;
 static struct work_struct __maybe_unused stop_input_hook_work;
 static DECLARE_COMPLETION(stop_input_hook_work_complete);
-#endif
-// Read by the manual-hook read paths (ksu_handle_sys_read/ksu_handle_vfs_read),
-// which are built in every configuration.
+#else
 bool ksu_init_rc_hook __read_mostly = true;
+#endif
 
 // These are referenced directly from patched kernel sources (manual hook
 // integration points), so they must exist in every build configuration
@@ -270,6 +276,7 @@ static void ksu_initialize_selinux_tw_func(struct callback_head *cb)
 {
 	ksu_selinux_hide_handle_second_stage();
 	apply_kernelsu_rules();
+	ksu_feature_apply_forced();
 	cache_sid();
 	setup_ksu_cred();
 	kfree(cb);
@@ -560,11 +567,7 @@ static bool is_init_rc(struct file *fp)
         return false;
     }
 
-    const char *short_name = fp->f_path.dentry->d_name.name;
-    if (strcmp(short_name, "init.rc")) {
-        // we are only interest `init.rc` file name file
-        return false;
-    }
+    // Bind mounts retain the source dentry name, so match the mounted path.
     char path[256];
     char *dpath = d_path(&fp->f_path, path, sizeof(path));
 

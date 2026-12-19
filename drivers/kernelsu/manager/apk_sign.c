@@ -1,4 +1,5 @@
 #include "util.h"
+#include "compat/kernel_compat.h"
 #include <linux/err.h>
 #include <linux/fs.h>
 #include <linux/gfp.h>
@@ -20,6 +21,7 @@
 #endif
 
 #include "manager/apk_sign.h"
+#include "manager/manager_sign.h"
 #include "uapi/app_profile.h"
 #include "klog.h" // IWYU pragma: keep
 
@@ -188,9 +190,13 @@ static __always_inline bool check_v2_signature(char *path,
 			pr_err("error: cannot allocate memory for eocd\n");
 			goto clean;
 		}
+		memset(eocd_buffer, 0, search_size);
 
 		pos = file_size - search_size;
-		kernel_read(fp, eocd_buffer, search_size, &pos);
+		if (kernel_read(fp, eocd_buffer, search_size, &pos) != search_size) {
+			kvfree(eocd_buffer);
+			goto clean;
+		}
 
 		if (search_size >= eocd_min_size) {
 			long j;
@@ -340,14 +346,7 @@ int get_pkg_from_apk_dir_path(char *pkg, const char *path)
 	if (len >= KSU_MAX_PACKAGE_NAME || len < 1)
 		return -1;
 
-	const char *last_slash = NULL;
-	int i;
-	for (i = len - 1; i >= 0; i--) {
-		if (path[i] == '/') {
-			last_slash = &path[i];
-			break;
-		}
-	}
+	const char *last_slash = strrchr(path, '/');
 
 	if (!last_slash)
 		return -1;
@@ -367,7 +366,26 @@ int get_pkg_from_apk_dir_path(char *pkg, const char *path)
 	return 0;
 }
 
+static const struct {
+	unsigned size;
+	const char *sha256;
+} manager_sign_keys[] = {
+	{ EXPECTED_MANAGER_SIZE, EXPECTED_MANAGER_HASH }, // KernelSU-Next
+#ifdef CONFIG_KSU_MULTI_MANAGER
+	{ EXPECTED_SIZE_OFFICIAL, EXPECTED_HASH_OFFICIAL }, // tiann/KernelSU
+	{ EXPECTED_SIZE_BAKASU, EXPECTED_HASH_BAKASU }, // BakaSU (ReSukiSU)
+	{ EXPECTED_SIZE_SUKISU, EXPECTED_HASH_SUKISU }, // SukiSU Nova / Ultra
+#endif
+};
+
 bool is_manager_apk(char *path)
 {
-	return check_v2_signature(path, EXPECTED_MANAGER_SIZE, EXPECTED_MANAGER_HASH);
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(manager_sign_keys); i++) {
+		if (check_v2_signature(path, manager_sign_keys[i].size,
+				       manager_sign_keys[i].sha256))
+			return true;
+	}
+	return false;
 }

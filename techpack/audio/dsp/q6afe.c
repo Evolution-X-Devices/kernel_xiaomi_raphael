@@ -23,6 +23,7 @@
 #include <ipc/apr_tal.h>
 #include "adsp_err.h"
 #include "q6afecal-hwdep.h"
+#include "q6mius.h"
 
 #ifdef CONFIG_SND_SOC_TFA9874_FOR_DAVI
 #include "../asoc/codecs/tfa98xx/inc/tfa_platform_interface_definition.h"
@@ -1129,6 +1130,8 @@ static int32_t afe_callback(struct apr_client_data *data, void *priv)
 			__func__,
 			data->reset_event, data->reset_proc, this_afe.apr);
 
+		q6mius_reset();
+
 		cal_utils_clear_cal_block_q6maps(MAX_AFE_CAL_TYPES,
 			this_afe.cal_data);
 
@@ -1284,6 +1287,8 @@ static int32_t afe_callback(struct apr_client_data *data, void *priv)
 			wake_up(&this_afe.wait[data->token]);
 		else
 			return -EINVAL;
+	} else if (data->opcode == MIUS_EVENT_OPCODE) {
+		q6mius_receive(data->payload, data->payload_size);
 	} else if (data->opcode == AFE_EVENT_MBHC_DETECTION_SW_WA) {
 		msm_aud_evt_notifier_call_chain(SWR_WAKE_IRQ_EVENT, NULL);
 	} else if (data->opcode ==
@@ -1950,6 +1955,22 @@ fail_cmd:
 	kfree(packed_param_data);
 	return ret;
 }
+
+#ifdef CONFIG_US_PROXIMITY
+int afe_mius_set_param(void *data, u32 size)
+{
+	struct param_hdr_v3 param_hdr = {
+		.module_id = MIUS_MODULE_TX,
+		.instance_id = INSTANCE_ID_0,
+		.param_id = MIUS_PARAM_SET,
+		.param_size = size,
+	};
+
+	return q6afe_pack_and_set_param_in_band(SLIMBUS_2_TX,
+						q6audio_get_port_index(SLIMBUS_2_TX),
+						param_hdr, data);
+}
+#endif
 
 static int q6afe_set_aanc_level(void)
 {

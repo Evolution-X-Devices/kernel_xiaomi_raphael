@@ -74,6 +74,7 @@
 #include "msm-qti-pp-config.h"
 #include "msm-dolby-dap-config.h"
 #include "msm-ds2-dap-config.h"
+#include "../dsp/q6mius.h"
 
 #ifdef CONFIG_SND_SOC_TFA9874_FOR_DAVI
 #include "codecs/tfa98xx/inc/tfa_platform_interface_definition.h"
@@ -44078,7 +44079,7 @@ static int msm_routing_probe(struct snd_soc_component *component)
 	snd_soc_add_component_controls(component, internal_mclk_control,
 				      ARRAY_SIZE(internal_mclk_control));
 #endif
-	return 0;
+	return q6mius_add_controls(component);
 }
 
 int msm_routing_pcm_new(struct snd_soc_pcm_runtime *runtime)

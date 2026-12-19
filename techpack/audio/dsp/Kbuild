@@ -188,6 +188,10 @@ ifdef CONFIG_DTS_SRS_TM
 	Q6_OBJS += msm-dts-srs-tm-config.o
 endif
 
+ifdef CONFIG_US_PROXIMITY
+	Q6_OBJS += q6mius.o
+endif
+
 ifdef CONFIG_AFE_HWDEP
 	Q6_OBJS += q6afecal-hwdep.o
 endif

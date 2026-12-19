@@ -114,6 +114,16 @@ config SRF08
 	  To compile this driver as a module, choose M here: the
 	  module will be called srf08.
 
+config US_PROXIMITY
+	bool "Xiaomi ultrasound proximity"
+	depends on IIO=y && SND_SOC
+	select IIO_BUFFER
+	select IIO_KFIFO_BUF
+	help
+	  Support the ultrasound proximity firmware that Xiaomi runs on the
+	  Qualcomm DSP of phones without a proximity sensor, such as the Redmi
+	  K20 Pro. The driver is in the audio techpack.
+
 config VL53L0X_I2C
 	tristate "STMicroelectronics VL53L0X ToF ranger sensor (I2C)"
 	depends on I2C

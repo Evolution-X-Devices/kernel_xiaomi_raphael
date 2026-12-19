@@ -249,6 +249,7 @@ static struct power_supply_attr power_supply_attrs[] = {
 	POWER_SUPPLY_ATTR(RESISTANCE),
 	POWER_SUPPLY_ENUM_ATTR(TYPEC_MODE),
 	POWER_SUPPLY_ATTR(SOH),
+	POWER_SUPPLY_ATTR(STATE_OF_HEALTH),
 	/* Properties of type `const char *' */
 	POWER_SUPPLY_ATTR(MODEL_NAME),
 	POWER_SUPPLY_ATTR(MANUFACTURER),

@@ -6,6 +6,7 @@
 #include <linux/debugfs.h>
 #include <linux/delay.h>
 #include <linux/device.h>
+#include <linux/math64.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
@@ -1934,6 +1935,7 @@ static enum power_supply_property smb5_batt_props[] = {
 	POWER_SUPPLY_PROP_CYCLE_COUNT,
 	POWER_SUPPLY_PROP_CHARGE_FULL,
 	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
+	POWER_SUPPLY_PROP_STATE_OF_HEALTH,
 #if defined(CONFIG_MACH_XIAOMI_VAYU)
 	POWER_SUPPLY_PROP_CAPACITY_LEVEL,
 #endif
@@ -1941,6 +1943,26 @@ static enum power_supply_property smb5_batt_props[] = {
 };
 
 #define DEBUG_ACCESSORY_TEMP_DECIDEGC	250
+/* The learned capacity of the battery in percent of the design capacity */
+static int smb5_get_state_of_health(struct smb_charger *chg, int *val)
+{
+	int full = 0, design = 0, rc;
+
+	rc = smblib_get_prop_from_bms(chg, SMB5_QG_CHARGE_FULL, &full);
+	if (rc < 0)
+		return rc;
+
+	rc = smblib_get_prop_from_bms(chg, SMB5_QG_CHARGE_FULL_DESIGN, &design);
+	if (rc < 0)
+		return rc;
+
+	if (full <= 0 || design <= 0)
+		return -ENODATA;
+
+	*val = min_t(int, div_s64((s64)full * 100, design), 100);
+	return 0;
+}
+
 static int smb5_batt_get_prop(struct power_supply *psy,
 		enum power_supply_property psp,
 		union power_supply_propval *pval)
@@ -2033,6 +2055,9 @@ static int smb5_batt_get_prop(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN:
 		rc = smblib_get_prop_from_bms(chg,
 				SMB5_QG_CHARGE_FULL_DESIGN, &pval->intval);
+		break;
+	case POWER_SUPPLY_PROP_STATE_OF_HEALTH:
+		rc = smb5_get_state_of_health(chg, &pval->intval);
 		break;
 	case POWER_SUPPLY_PROP_TIME_TO_FULL_NOW:
 		rc = smblib_get_prop_from_bms(chg,

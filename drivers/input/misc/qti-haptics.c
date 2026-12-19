@@ -475,10 +475,17 @@ static int qti_haptics_module_en(struct qti_hap_chip *chip, bool en)
 	return rc;
 }
 
+static int vmax_mv_override;
+module_param(vmax_mv_override, int, 0664);
+
 static int qti_haptics_config_vmax(struct qti_hap_chip *chip, int vmax_mv)
 {
+	int override = READ_ONCE(vmax_mv_override);
 	u8 addr, mask, val;
 	int rc;
+
+	if (override > 0)
+		vmax_mv = min_t(int, override, HAP_VMAX_MV_MAX);
 
 	addr = REG_HAP_VMAX_CFG;
 	mask = HAP_VMAX_MV_MASK;

@@ -478,6 +478,12 @@ struct goodix_ts_core {
 	int fp_pressed;
 	int fod_test;
 	int double_wakeup;
+	/* sensors HAL: report the gesture through sysfs_notify() */
+	bool double_tap_enabled;
+	bool single_tap_enabled;
+	bool udfps_enabled;
+	int double_tap_pressed;
+	int single_tap_pressed;
 	int result_type;
 	struct class *gtp_tp_class;
 	struct device *gtp_touch_dev;
@@ -777,6 +783,27 @@ extern void goodix_msg_printf(const char *fmt, ...);
 int goodix_gesture_enable(bool enable);
 
 int goodix_check_gesture_stat(bool enable);
+
+/* The chip has two gestures for a panel that is off, whoever asks for them. */
+static inline bool goodix_wants_double_tap(const struct goodix_ts_core *core)
+{
+	return core->double_wakeup || core->double_tap_enabled;
+}
+
+static inline bool goodix_wants_fod(const struct goodix_ts_core *core)
+{
+	return core->fod_status || core->udfps_enabled || core->single_tap_enabled;
+}
+
+static inline void goodix_update_gesture_enabled(struct goodix_ts_core *core)
+{
+	bool fod = core->fod_status && core->fod_status != -1 &&
+		   core->fod_status != 100;
+
+	core->gesture_enabled = fod || core->aod_status || core->double_wakeup ||
+				core->double_tap_enabled ||
+				core->single_tap_enabled || core->udfps_enabled;
+}
 
 int goodix_get_lockdowninfo(struct goodix_ts_core *ts_core);
 extern int sync_read_rawdata(unsigned int reg, unsigned char *data,

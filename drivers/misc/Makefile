@@ -85,3 +85,4 @@ obj-$(CONFIG_ONEPLUS_HOUSTON)	+= oneplus-houston.o
 obj-$(CONFIG_QCOM_SM8150_NPU)	+= qcom_npu/
 obj-$(CONFIG_STMVL53L1)		+= stmvl53l1/
 obj-$(CONFIG_XIAOMI_POPUP_CAMERA) += drv8846.o akm09970.o
+obj-$(CONFIG_XIAOMI_SIMTRAY)	+= xiaomi_simtray.o

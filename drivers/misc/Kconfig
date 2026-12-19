@@ -717,4 +717,11 @@ source "drivers/misc/keba/Kconfig"
 source "drivers/misc/amd-sbi/Kconfig"
 source "drivers/misc/rp1/Kconfig"
 source "drivers/misc/issei/Kconfig"
+
+config XIAOMI_SIMTRAY
+	tristate "Xiaomi SIM tray status driver"
+	depends on GPIOLIB && OF
+	help
+	  Expose /sys/devices/platform/soc/soc:simtray/status on Xiaomi phones.
+
 endmenu

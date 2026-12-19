@@ -304,6 +304,7 @@ struct dsi_panel {
 
 	struct brightness_alpha_pair *fod_dim_lut;
 	u32 fod_dim_lut_count;
+	bool hbm_mode;
 
 #if defined(CONFIG_MACH_XIAOMI_SM8150)
 	bool cphy_esd_check;

@@ -744,6 +744,13 @@ int dsi_panel_set_fod_hbm(struct dsi_panel *panel, bool status)
 {
 	int rc = 0;
 
+	/*
+	 * The hbm node uses the same commands.  Leaving fingerprint mode must
+	 * not switch off what the user turned on.
+	 */
+	if (!status && panel->hbm_mode)
+		return 0;
+
 	if (status) {
 		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_DISP_HBM_FOD_ON);
 		if (rc)
@@ -5047,6 +5054,8 @@ int dsi_panel_enable(struct dsi_panel *panel)
 		       panel->name, rc);
 	else
 		panel->panel_initialized = true;
+	if (!rc && panel->hbm_mode)
+		dsi_panel_set_fod_hbm(panel, true);
 	mutex_unlock(&panel->panel_lock);
 	return rc;
 }

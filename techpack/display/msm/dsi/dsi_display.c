@@ -5777,9 +5777,65 @@ static DEVICE_ATTR(fod_hbm, 0220,
 			NULL,
 			sysfs_fod_hbm_write);
 
+static ssize_t hbm_show(struct device *dev,
+	struct device_attribute *attr, char *buf)
+{
+	struct dsi_display *display = dev_get_drvdata(dev);
+
+	if (!display || !display->panel)
+		return -EINVAL;
+
+	return scnprintf(buf, PAGE_SIZE, "%d\n", display->panel->hbm_mode);
+}
+
+static ssize_t hbm_store(struct device *dev,
+	struct device_attribute *attr, const char *buf, size_t count)
+{
+	struct dsi_display *display = dev_get_drvdata(dev);
+	struct dsi_panel *panel;
+	bool hbm;
+	int rc;
+
+	if (!display || !display->panel)
+		return -EINVAL;
+
+	rc = kstrtobool(buf, &hbm);
+	if (rc)
+		return rc;
+
+	panel = display->panel;
+	mutex_lock(&panel->panel_lock);
+	panel->hbm_mode = hbm;
+
+	/*
+	 * A panel that is off gets it when it turns on.  During a fingerprint
+	 * scan HBM stays on, and goes off with the scan if it has to.
+	 */
+	if (!dsi_panel_initialized(panel) ||
+	    (!hbm && atomic_read(&display->fod_ui)))
+		goto unlock;
+
+	rc = dsi_display_clk_ctrl(display->dsi_clk_handle,
+				  DSI_ALL_CLKS, DSI_CLK_ON);
+	if (rc) {
+		DSI_ERR("hbm: failed to enable DSI clocks, rc=%d\n", rc);
+		goto unlock;
+	}
+	rc = dsi_panel_set_fod_hbm(panel, hbm);
+	dsi_display_clk_ctrl(display->dsi_clk_handle,
+			     DSI_ALL_CLKS, DSI_CLK_OFF);
+unlock:
+	mutex_unlock(&panel->panel_lock);
+
+	return rc ? rc : count;
+}
+
+static DEVICE_ATTR_RW(hbm);
+
 static struct attribute *display_fs_attrs[] = {
 	&dev_attr_fod_ui.attr,
 	&dev_attr_fod_hbm.attr,
+	&dev_attr_hbm.attr,
 	NULL,
 };
 

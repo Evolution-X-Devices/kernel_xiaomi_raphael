@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* OnePlus 7 and 7 Pro CamX module calibration. */
+/* OnePlus 7, 7 Pro, and Xiaomi raphael CamX module calibration. */
 
 #include <linux/compat.h>
 #include <linux/delay.h>
@@ -13,6 +13,7 @@
 #include <linux/sizes.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
+#include <linux/unaligned.h>
 #include <media/i2c/imx471.h>
 #include <media/i2c/imx586.h>
 #include <uapi/linux/qcom-cam-sensor.h>
@@ -27,6 +28,7 @@
 #define CAMX_EEPROM_WAIT_SW	3
 #define CAMX_EEPROM_FAST	1
 #define CAMX_EEPROM_FAST_PLUS	3
+#define CAMX_EEPROM_MAX_BYTES	SZ_64K
 
 enum camx_eeprom_command {
 	CAMX_EEPROM_POWER_UP = 2,
@@ -172,6 +174,14 @@ static const u32 camx_eeprom_slots[] = {
 	[CAMX_ULTRAWIDE_SLOT] = 10,
 };
 
+/* Match cell-index <0, 1, 2, 3> in raphael-sm8150-camera-sensor.dtsi */
+static const u32 camx_raphael_eeprom_slots[] = {
+	[CAMX_MAIN_SLOT] = 0,
+	[CAMX_TELEPHOTO_SLOT] = 1,
+	[CAMX_FRONT_SLOT] = 2,
+	[CAMX_ULTRAWIDE_SLOT] = 3,
+};
+
 struct camx_eeprom_read {
 	__le16 count;
 	u8 operation;
@@ -208,6 +218,7 @@ struct camss_camx_eeprom {
 	enum camx_sensor_slot sensor;
 	u16 addr;
 	bool front_module;
+	bool dynamic;
 };
 
 static_assert(sizeof(struct cam_eeprom_query_cap) == 8);
@@ -215,6 +226,12 @@ static_assert(sizeof(struct camx_eeprom_power) == 16);
 static_assert(sizeof(struct camx_eeprom_power_wait) == 20);
 static_assert(sizeof(struct camx_eeprom_read) == 12);
 static_assert(sizeof(struct camx_eeprom_map) == 28);
+
+static u32 camx_eeprom_slot_id(const struct camss_camx_eeprom *eeprom)
+{
+	return eeprom->dynamic ? camx_raphael_eeprom_slots[eeprom->sensor] :
+				 camx_eeprom_slots[eeprom->sensor];
+}
 
 int camss_camx_eeprom_read_nvmem(struct device *dev, unsigned int offset,
 				void *data, size_t length, unsigned int settle_us)
@@ -257,6 +274,158 @@ put_nvmem:
 	nvmem_device_put(nvmem);
 
 	return ret < 0 ? ret : 0;
+}
+
+static int camx_eeprom_i2c_read_range(struct i2c_adapter *adapter, u16 slave_addr,
+				      u8 addr_type, u32 start, u8 *dest, size_t len)
+{
+	while (len) {
+		size_t chunk = min_t(size_t, len, 256);
+		u8 addr_buf[2];
+		struct i2c_msg msgs[2] = {
+			{ .addr = slave_addr, .buf = addr_buf },
+			{ .addr = slave_addr, .flags = I2C_M_RD, .len = chunk, .buf = dest },
+		};
+		int ret;
+
+		if (addr_type == 1) {
+			msgs[0].addr = slave_addr | ((start >> 8) & 0x7);
+			msgs[0].len = 1;
+			addr_buf[0] = start & 0xff;
+		} else {
+			msgs[0].len = 2;
+			put_unaligned_be16((u16)start, addr_buf);
+		}
+
+		ret = i2c_transfer(adapter, msgs, ARRAY_SIZE(msgs));
+		if (ret != ARRAY_SIZE(msgs))
+			return ret < 0 ? ret : -EIO;
+
+		start += chunk;
+		dest += chunk;
+		len -= chunk;
+	}
+	return 0;
+}
+
+/*
+ * Dynamic I2C EEPROM reader for Xiaomi raphael: powers the sensor module rail
+ * via runtime PM, parses the CamX EEPROM read map directly from userspace,
+ * and reads each calibration block over the sensor's CCI bus.
+ */
+static int camx_eeprom_configure_dynamic(struct camss_camx_eeprom *eeprom,
+					 struct cam_crm_memory *mem,
+					 const struct camx_cmd_buf cmd[2],
+					 const struct camx_io_config *io)
+{
+	struct i2c_client *sensor_client = to_i2c_client(eeprom->sd->dev);
+	struct cam_crm_buffer *buffer;
+	struct iosys_map map;
+	u8 *raw_cmd __free(kfree) = NULL;
+	u8 *data __free(kfree) = NULL;
+	size_t pos = 0, total = 0;
+	u16 slave_addr = 0;
+	int ret, pm_ret, sync_ret;
+
+	if (cmd[0].type != CAMX_EEPROM_POWER_BUF || !cmd[0].length ||
+	    cmd[0].length > SZ_4K || cmd[0].length > cmd[0].size ||
+	    cmd[1].type != CAMX_CMD_BUF_I2C || cmd[1].length < sizeof(struct camx_eeprom_info) + sizeof(struct camx_eeprom_read) ||
+	    cmd[1].length > SZ_4K || cmd[1].length > cmd[1].size ||
+	    !IS_ALIGNED(cmd[0].offset | cmd[1].offset, sizeof(u32)))
+		return -EINVAL;
+
+	raw_cmd = kmalloc(cmd[1].length, GFP_KERNEL_ACCOUNT);
+	if (!raw_cmd)
+		return -ENOMEM;
+	ret = camss_camx_read(mem, cmd[1].handle, cmd[1].offset, cmd[1].size,
+			      cmd[1].length, raw_cmd);
+	if (ret)
+		return ret;
+
+	/* First pass: validate command stream & calculate total calibration size. */
+	while (pos < cmd[1].length) {
+		if (cmd[1].length - pos >= 4 && raw_cmd[pos + 3] == CAMX_EEPROM_I2C_INFO) {
+			const struct camx_eeprom_info *info = (const void *)(raw_cmd + pos);
+
+			slave_addr = le16_to_cpu(info->slave_addr) >> 1;
+			if (!slave_addr || slave_addr > 0x7f)
+				return -EINVAL;
+			pos += sizeof(*info);
+		} else if (cmd[1].length - pos >= sizeof(struct camx_eeprom_read) &&
+			   raw_cmd[pos + 3] == CAMX_EEPROM_CONT_READ) {
+			const struct camx_eeprom_read *rd = (const void *)(raw_cmd + pos);
+			u16 count = le16_to_cpu(rd->count);
+
+			if (!slave_addr || !count || (rd->addr_type != 1 && rd->addr_type != 2) ||
+			    rd->data_type != 1 || total + count > CAMX_EEPROM_MAX_BYTES)
+				return -EINVAL;
+			total += count;
+			pos += sizeof(*rd);
+		} else if (cmd[1].length - pos >= 4 && raw_cmd[pos + 3] == CAMX_EEPROM_WAIT) {
+			pos += 4;
+		} else {
+			return -EINVAL;
+		}
+	}
+	if (!total)
+		return -EINVAL;
+
+	data = kzalloc(total, GFP_KERNEL_ACCOUNT);
+	if (!data)
+		return -ENOMEM;
+
+	pm_ret = pm_runtime_resume_and_get(eeprom->sd->dev);
+	if (pm_ret < 0)
+		return pm_ret;
+	fsleep(2 * USEC_PER_MSEC);
+
+	/* Second pass: execute reads over CCI I2C. */
+	pos = 0;
+	total = 0;
+	while (pos < cmd[1].length) {
+		if (raw_cmd[pos + 3] == CAMX_EEPROM_I2C_INFO) {
+			const struct camx_eeprom_info *info = (const void *)(raw_cmd + pos);
+
+			slave_addr = le16_to_cpu(info->slave_addr) >> 1;
+			pos += sizeof(*info);
+		} else if (raw_cmd[pos + 3] == CAMX_EEPROM_CONT_READ) {
+			const struct camx_eeprom_read *rd = (const void *)(raw_cmd + pos);
+			u16 count = le16_to_cpu(rd->count);
+			u32 start = le32_to_cpu(rd->start);
+
+			ret = camx_eeprom_i2c_read_range(sensor_client->adapter, slave_addr,
+							 rd->addr_type, start,
+							 data + total, count);
+			if (ret)
+				break;
+			total += count;
+			pos += sizeof(*rd);
+		} else {
+			u16 wait_val = get_unaligned_le16(raw_cmd + pos);
+
+			if (wait_val)
+				fsleep(min_t(u32, wait_val, 20) * USEC_PER_MSEC);
+			pos += 4;
+		}
+	}
+
+	pm_runtime_put_sync_suspend(eeprom->sd->dev);
+	if (ret)
+		return ret;
+
+	buffer = cam_crm_mem_get(mem, io->handles[0]);
+	if (!buffer)
+		return -ENOENT;
+
+	ret = cam_crm_mem_cpu_begin(buffer, DMA_BIDIRECTIONAL, io->offsets[0], total, &map);
+	if (!ret) {
+		iosys_map_memcpy_to(&map, 0, data, total);
+		sync_ret = cam_crm_mem_cpu_end(buffer, DMA_BIDIRECTIONAL);
+		if (!ret)
+			ret = sync_ret;
+	}
+	cam_crm_mem_put(buffer);
+	return ret;
 }
 
 static int camx_eeprom_read_calibration(struct camss_camx_eeprom *eeprom,
@@ -406,9 +575,6 @@ static int camx_eeprom_configure(struct camss_camx_eeprom *eeprom,
 					    sizeof(cmd), cmd);
 	if (ret)
 		return ret;
-	length = camx_eeprom_validate(eeprom, mem, cmd, &sensor);
-	if (length < 0)
-		return length;
 
 	ret = camss_camx_read_packet_section(mem, config, &packet, packet.io_configs_offset,
 					    sizeof(io), &io);
@@ -418,6 +584,14 @@ static int camx_eeprom_configure(struct camss_camx_eeprom *eeprom,
 	    !io.handles[0] || io.handles[1] || io.handles[2] || io.resource_type ||
 	    io.aux.length || io.fence > 0 || io.early_fence > 0)
 		return -EINVAL;
+
+	if (eeprom->dynamic)
+		return camx_eeprom_configure_dynamic(eeprom, mem, cmd, &io);
+
+	length = camx_eeprom_validate(eeprom, mem, cmd, &sensor);
+	if (length < 0)
+		return length;
+
 	data = kmalloc(length, GFP_KERNEL_ACCOUNT);
 	if (!data)
 		return -ENOMEM;
@@ -500,7 +674,7 @@ u32 camss_camx_eeprom_slot(struct camss_camx *camx, enum camx_sensor_slot slot)
 	    camx->eeproms[CAMX_MAIN_SLOT]->addr == IMX586_PRO_EEPROM_ADDR)
 		slot = CAMX_MAIN_SLOT;
 
-	return camx->eeproms[slot] ? camx_eeprom_slots[slot] : U32_MAX;
+	return camx->eeproms[slot] ? camx_eeprom_slot_id(camx->eeproms[slot]) : U32_MAX;
 }
 
 static int camx_eeprom_open(struct file *file)
@@ -570,7 +744,7 @@ static long camx_eeprom_ioctl(struct file *file, unsigned int cmd, unsigned long
 	switch (ctl.op_code) {
 	case CAM_QUERY_CAP: {
 		const struct cam_eeprom_query_cap caps = {
-			.slot_info = camx_eeprom_slots[eeprom->sensor],
+			.slot_info = camx_eeprom_slot_id(eeprom),
 		};
 
 		if (ctl.size != sizeof(caps))
@@ -637,6 +811,7 @@ int camss_camx_eeprom_register(struct camss_camx *camx, struct v4l2_subdev *sd,
 			      enum camx_sensor_slot slot, u8 addr)
 {
 	struct device_node *node = dev_of_node(sd->dev);
+	bool is_raphael = of_machine_is_compatible("xiaomi,raphael");
 	bool front_module = slot == CAMX_FRONT_SLOT &&
 			    of_property_match_string(node, "reg-names", "imx520-eeprom") >= 0;
 	struct camss_camx_eeprom *eeprom;
@@ -644,12 +819,14 @@ int camss_camx_eeprom_register(struct camss_camx *camx, struct v4l2_subdev *sd,
 	int ret;
 
 	lockdep_assert_held(&camx->lock);
-	if (slot == CAMX_MAIN_SLOT) {
-		if (of_property_match_string(node, "reg-names", "eeprom") < 0)
+	if (!is_raphael) {
+		if (slot == CAMX_MAIN_SLOT) {
+			if (of_property_match_string(node, "reg-names", "eeprom") < 0)
+				return 0;
+		} else if (!front_module &&
+			   (!IS_ENABLED(CONFIG_EEPROM_AT24) || !of_property_present(node, "nvmem"))) {
 			return 0;
-	} else if (!front_module &&
-		   (!IS_ENABLED(CONFIG_EEPROM_AT24) || !of_property_present(node, "nvmem"))) {
-		return 0;
+		}
 	}
 
 	eeprom = kzalloc_obj(*eeprom);
@@ -666,6 +843,7 @@ int camss_camx_eeprom_register(struct camss_camx *camx, struct v4l2_subdev *sd,
 	eeprom->sensor = slot;
 	eeprom->addr = addr;
 	eeprom->front_module = front_module;
+	eeprom->dynamic = is_raphael;
 	strscpy(video->name, "cam-eeprom");
 	video->dev_parent = sd->dev;
 	video->fops = &camx_eeprom_fops;

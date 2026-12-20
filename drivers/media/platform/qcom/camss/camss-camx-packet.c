@@ -207,9 +207,10 @@ int camss_camx_parse_probe(struct cam_crm_memory *mem, u32 handle,
 	    data.chip.data_type != data_type ||
 	    data.chip.op_code != CAMX_PROBE_OP || data.chip.cmd_type != CAMX_PROBE_CMD ||
 	    (data.chip.data_mask && data.chip.data_mask != U16_MAX) ||
-	    data.vendor.addr_type != CAMX_I2C_WORD || data.vendor.data_type != CAMX_I2C_BYTE ||
-	    data.vendor.op_code != CAMX_PROBE_OP || data.vendor.cmd_type != CAMX_PROBE_CMD ||
-	    data.vendor.data_mask)
+	    ((data.vendor.reg_addr || data.vendor.expected_data) &&
+	     (data.vendor.addr_type != CAMX_I2C_WORD || data.vendor.data_type != CAMX_I2C_BYTE ||
+	      data.vendor.op_code != CAMX_PROBE_OP || data.vendor.cmd_type != CAMX_PROBE_CMD ||
+	      data.vendor.data_mask)))
 		return -EINVAL;
 
 	ret = camss_camx_read(mem, cmd[1].handle, cmd[1].offset, cmd[1].size,
@@ -283,11 +284,12 @@ static int camx_sensor_decode_settings(const u8 *cur, size_t remaining, u16 addr
 		if (frame) {
 			struct camx_sensor_update *update = &settings->update;
 
-			if (width != CAMX_I2C_BYTE)
+			if (width != CAMX_I2C_BYTE && width != CAMX_I2C_WORD)
 				return -EINVAL;
 
 			/* CamX appends each switch before the exposure group hold. */
 			transition = !settings->byte_addr && !update->count &&
+				     width == CAMX_I2C_BYTE &&
 				     get_unaligned_le32(cur + 8) != 0x0104 &&
 				     !(len == remaining &&
 				       ((count == CAMX_IMX586_WB_BYTES &&
@@ -333,8 +335,7 @@ static int camx_sensor_decode_settings(const u8 *cur, size_t remaining, u16 addr
 			if (frame && !transition) {
 				settings->update.writes[settings->update.count++] = write;
 			} else if (!frame && sequence) {
-				if (width != CAMX_I2C_BYTE || delay ||
-				    sequence->count >= sequence->capacity)
+				if (sequence->count >= sequence->capacity)
 					return -EINVAL;
 				sequence->writes[sequence->count++] = write;
 			} else {
@@ -375,7 +376,8 @@ int camss_camx_parse_sensor_config(struct cam_crm_memory *mem,
 		return ret;
 	if (pkt.size < sizeof(pkt) || pkt.num_io_configs || pkt.num_patches ||
 	    pkt.request_id > S64_MAX) {
-		pr_warn_ratelimited("camss: bad sensor packet %#x size %u outputs %u patches %u\n",
+		pr_warn_ratelimited("camss: bad sensor packet %#x size %u outputs %u patches %u
+",
 				    pkt.op_code, pkt.size, pkt.num_io_configs, pkt.num_patches);
 		return -EINVAL;
 	}
@@ -415,7 +417,8 @@ int camss_camx_parse_sensor_config(struct cam_crm_memory *mem,
 	if (out->operation < CAMX_SENSOR_CONFIG_UPDATE)
 		out->request_id = 0;
 	if (pkt.num_cmd_buf != 1) {
-		pr_warn_ratelimited("camss: sensor packet %#x has %u commands\n",
+		pr_warn_ratelimited("camss: sensor packet %#x has %u commands
+",
 				    pkt.op_code, pkt.num_cmd_buf);
 		return -EINVAL;
 	}
@@ -427,9 +430,10 @@ int camss_camx_parse_sensor_config(struct cam_crm_memory *mem,
 		out->operation = CAMX_SENSOR_CONFIG_NOP;
 		return 0;
 	}
-	/* A mode packet can include a full sensor correction table. */
+	/* Init and mode packets can include full sensor correction or burst tables. */
 	if (cmd.type != CAMX_CMD_BUF_I2C || !cmd.length || cmd.length > cmd.size ||
-	    cmd.length > (out->operation == CAMX_SENSOR_CONFIG_MODE ? SZ_32K : SZ_16K) ||
+	    cmd.length > ((out->operation == CAMX_SENSOR_CONFIG_MODE ||
+			   out->operation == CAMX_SENSOR_CONFIG_INIT) ? SZ_32K : SZ_16K) ||
 	    !IS_ALIGNED(cmd.offset, sizeof(u32)))
 		return -EINVAL;
 

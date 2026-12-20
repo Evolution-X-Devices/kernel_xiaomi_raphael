@@ -3,7 +3,8 @@
  * Xiaomi Redmi K20 Pro / Mi 9T Pro (raphael) CamX camera subsystem:
  *  - CAMSS + Titan ICP / FD / JPEG / LRME blocks & SMMU IOVA pools
  *  - Dual-LED rear flash binding for CamX (slots 0, 1, 2)
- *  - CCI0 & CCI1 I2C controllers + MCLK0..3, VAF, VIO, VDIG & RESET rails
+ *  - CCI0 & CCI1 (i2c0 only; cci1_i2c1 deleted to avoid gpio33/34 collision)
+ *  - MCLK0..3, VAF, VIO, VDIG & RESET rails
  */
 
 #include <dt-bindings/clock/qcom,sm8150-camcc.h>
@@ -164,6 +165,15 @@
 &cci0_i2c1 {
 	clock-frequency = <400000>;
 };
+
+/*
+ * Raphael only uses CCI1 master 0 (gpio31/32 for ultrawide).
+ * gpio33 is popup-motor mode1 and gpio34 is cam_ultra_vdig, so delete
+ * sm8150.dtsi's cci1_i2c1 node and its pinctrl subnodes to avoid collisions.
+ */
+/delete-node/ &cci1_i2c1;
+/delete-node/ &cci1_i2c1_default;
+/delete-node/ &cci1_i2c1_sleep;
 
 &cci1 {
 	status = "okay";

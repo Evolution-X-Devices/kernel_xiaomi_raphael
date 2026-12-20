@@ -1892,6 +1892,14 @@ config VIDEO_RAPHAEL_CAMX_SENSOR
 	help
 	  Sequence-driven V4L2 subdev for Xiaomi raphael IMX586, S5K3M5, S5K3T2, and S5K3L6.
 
+
+config VIDEO_RAPHAEL_VCM
+	bool "Xiaomi raphael CamX lens actuator (VCM)"
+	depends on I2C && VIDEO_DEV && VIDEO_QCOM_CAMSS_CAMX
+	select VIDEO_V4L2_SUBDEV_API
+	help
+	  Dynamic CCI V4L2 lens subdev for Xiaomi raphael wide and telephoto VCMs.
+
 endmenu
 
 endif # VIDEO_DEV

@@ -181,3 +181,4 @@ obj-$(CONFIG_VIDEO_WM8739) += wm8739.o
 obj-$(CONFIG_VIDEO_WM8775) += wm8775.o
 obj-$(CONFIG_VIDEO_INTEL_CVS) += cvs/
 obj-$(CONFIG_VIDEO_RAPHAEL_CAMX_SENSOR) += raphael-camx-sensor.o
+obj-$(CONFIG_VIDEO_RAPHAEL_VCM) += raphael-vcm.o

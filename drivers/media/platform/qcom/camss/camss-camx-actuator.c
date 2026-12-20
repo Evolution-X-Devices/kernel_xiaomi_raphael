@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* CamX lens actuator access on the OnePlus 7 Pro. */
+/* CamX lens actuator access on the OnePlus 7 Pro and Xiaomi raphael. */
 
 #include <linux/bits.h>
 #include <linux/compat.h>
@@ -7,10 +7,13 @@
 #include <linux/list.h>
 #include <linux/overflow.h>
 #include <linux/sched/signal.h>
+#include <linux/sizes.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
+#include <linux/unaligned.h>
 
 #include <media/i2c/guacamole-vcm.h>
+#include <media/i2c/raphael-vcm.h>
 #include <media/v4l2-ctrls.h>
 #include <uapi/linux/qcom-cam-sensor.h>
 
@@ -53,9 +56,19 @@ struct camx_actuator_file {
 	s32 device;
 };
 
+#define CAMX_ACTUATOR_MAX_DYN_OPS	8
+
+struct camx_actuator_reg_op {
+	u16 reg;
+	u16 val;
+	bool word;
+};
+
 struct camx_actuator_move {
 	u32 delay_us;
 	u16 position;
+	u8 num_ops;
+	struct camx_actuator_reg_op ops[CAMX_ACTUATOR_MAX_DYN_OPS];
 };
 
 struct camx_actuator_request {
@@ -74,13 +87,20 @@ struct camss_camx_actuator {
 	struct list_head requests;
 	enum camx_actuator_state state;
 	enum camx_sensor_slot slot;
-	enum guacamole_vcm_slot index;
+	u32 index;
+	bool dynamic;
+	bool configured;
 };
 
 static const u32 camx_actuator_power[] = {
 	0x02000001, 4, 0, 0, 0x09030005,
 	0x03000001, 4, 0, 0, 0x09030001,
 };
+
+static bool camx_actuator_is_ready(const struct camss_camx_actuator *actuator)
+{
+	return actuator->dynamic ? actuator->configured : (actuator->profile != NULL);
+}
 
 static int camx_actuator_read_cmd(struct cam_crm_memory *mem, const struct camx_cmd_buf *cmd,
 				  u32 type, size_t length, void *data)
@@ -92,9 +112,182 @@ static int camx_actuator_read_cmd(struct cam_crm_memory *mem, const struct camx_
 	return camss_camx_read(mem, cmd->handle, cmd->offset, cmd->size, length, data);
 }
 
+#if IS_BUILTIN(CONFIG_VIDEO_RAPHAEL_VCM)
+/*
+ * Generic CamX I2C command interpreter for raphael VCMs: executes random/seq
+ * byte/word writes and waits directly on the actuator's CCI bus.
+ */
+static int camx_actuator_exec_dynamic_i2c(struct camss_camx_actuator *actuator,
+					  const u8 *buf, size_t len,
+					  struct camx_actuator_move *out_move)
+{
+	size_t pos = 0;
+	int ret;
+
+	if (out_move)
+		*out_move = (struct camx_actuator_move) {};
+
+	while (pos + 4 <= len) {
+		u8 cmd_type = buf[pos + 3];
+
+		if (cmd_type == CAMX_ACTUATOR_I2C_INFO) {
+			u16 slave = get_unaligned_le16(buf + pos) >> 1;
+
+			if (!out_move) {
+				ret = raphael_vcm_enable(actuator->sd, (u8)slave);
+				if (ret)
+					return ret;
+			}
+			pos += 4;
+		} else if (cmd_type == 0x05 || cmd_type == 0x06) {
+			/* Random (0x05) or sequential (0x06) I2C write */
+			u16 count = get_unaligned_le16(buf + pos);
+			u8 data_type = buf[pos + 4];
+			bool word = data_type == 2;
+			size_t entry_bytes = cmd_type == 0x05 ? 8 : 4;
+			u32 seq_reg = 0;
+
+			if (pos + 8 > len || !count)
+				return -EINVAL;
+			if (cmd_type == 0x06) {
+				if (pos + 12 > len)
+					return -EINVAL;
+				seq_reg = get_unaligned_le32(buf + pos + 8);
+				pos += 12;
+			} else {
+				pos += 8;
+			}
+			if (pos + (size_t)count * entry_bytes > len)
+				return -EINVAL;
+
+			for (unsigned int i = 0; i < count; i++) {
+				u32 r_addr, r_val;
+
+				if (cmd_type == 0x05) {
+					r_addr = get_unaligned_le32(buf + pos + i * 8);
+					r_val = get_unaligned_le32(buf + pos + i * 8 + 4);
+				} else {
+					r_addr = seq_reg + i * (word ? 2 : 1);
+					r_val = get_unaligned_le32(buf + pos + i * 4);
+				}
+
+				if (out_move) {
+					if (out_move->num_ops >= CAMX_ACTUATOR_MAX_DYN_OPS)
+						return -EINVAL;
+					out_move->ops[out_move->num_ops++] = (struct camx_actuator_reg_op) {
+						.reg = (u16)r_addr,
+						.val = (u16)r_val,
+						.word = word,
+					};
+				} else {
+					ret = raphael_vcm_write(actuator->sd, (u16)r_addr,
+								(u16)r_val, word);
+					if (ret)
+						return ret;
+				}
+			}
+			pos += (size_t)count * entry_bytes;
+		} else if (cmd_type == 0x09) {
+			u8 op = buf[pos + 2];
+			u16 wait_val = get_unaligned_le16(buf + pos);
+
+			if (op == 0x01) {
+				/* Poll command (20 bytes) */
+				if (pos + 20 > len)
+					return -EINVAL;
+				if (!out_move)
+					fsleep(1000);
+				pos += 20;
+			} else {
+				u32 delay_us = (op == 0x03) ? (u32)wait_val * 1000 : wait_val;
+
+				if (out_move)
+					out_move->delay_us += min_t(u32, delay_us, 20000);
+				else if (delay_us)
+					fsleep(min_t(u32, delay_us, 20000));
+				pos += 4;
+			}
+		} else {
+			return -EINVAL;
+		}
+	}
+
+	return pos == len ? 0 : -EINVAL;
+}
+
+static int camx_actuator_init_dynamic(struct camss_camx_actuator *actuator,
+				      struct cam_crm_memory *mem,
+				      const struct camx_cmd_buf *cmd,
+				      unsigned int num_cmd)
+{
+	struct camx_actuator_i2c_info info;
+	u8 *i2c_buf __free(kfree) = NULL;
+	int ret;
+
+	if (num_cmd < 1)
+		return -EINVAL;
+
+	if (cmd[0].type == CAMX_CMD_BUF_GENERIC && cmd[0].length == sizeof(info)) {
+		ret = camx_actuator_read_cmd(mem, &cmd[0], CAMX_CMD_BUF_GENERIC,
+					     sizeof(info), &info);
+		if (ret)
+			return ret;
+		if (info.type != CAMX_ACTUATOR_I2C_INFO)
+			return -EINVAL;
+		ret = raphael_vcm_enable(actuator->sd, (u8)(info.address >> 1));
+		if (ret)
+			return ret;
+	}
+
+	for (unsigned int i = 0; i < num_cmd; i++) {
+		if (cmd[i].type != CAMX_CMD_BUF_I2C || !cmd[i].length)
+			continue;
+		if (cmd[i].length > SZ_4K || cmd[i].length > cmd[i].size ||
+		    !IS_ALIGNED(cmd[i].offset, sizeof(u32)))
+			return -EINVAL;
+
+		kfree(i2c_buf);
+		i2c_buf = kmalloc(cmd[i].length, GFP_KERNEL_ACCOUNT);
+		if (!i2c_buf)
+			return -ENOMEM;
+		ret = camss_camx_read(mem, cmd[i].handle, cmd[i].offset,
+				      cmd[i].size, cmd[i].length, i2c_buf);
+		if (ret)
+			return ret;
+		ret = camx_actuator_exec_dynamic_i2c(actuator, i2c_buf, cmd[i].length, NULL);
+		if (ret)
+			return ret;
+	}
+
+	actuator->configured = true;
+	if (actuator->state == CAMX_ACTUATOR_ACQUIRED)
+		actuator->state = CAMX_ACTUATOR_CONFIGURED;
+	return 0;
+}
+
+static int camx_actuator_parse_dynamic_move(struct camss_camx_actuator *actuator,
+					    struct cam_crm_memory *mem,
+					    const struct camx_cmd_buf *cmd,
+					    struct camx_actuator_move *move)
+{
+	u8 buf[128];
+	int ret;
+
+	if (!cmd->length || cmd->length > sizeof(buf) || cmd->length > cmd->size ||
+	    cmd->type != CAMX_CMD_BUF_I2C || !IS_ALIGNED(cmd->offset, sizeof(u32)))
+		return -EINVAL;
+
+	ret = camss_camx_read(mem, cmd->handle, cmd->offset, cmd->size, cmd->length, buf);
+	if (ret)
+		return ret;
+	return camx_actuator_exec_dynamic_i2c(actuator, buf, cmd->length, move);
+}
+#endif
+
 static int camx_actuator_init(struct camss_camx_actuator *actuator,
 			      struct cam_crm_memory *mem, const struct camx_cmd_buf *cmd)
 {
+#if IS_BUILTIN(CONFIG_VIDEO_GUACAMOLE_VCM)
 	const struct guacamole_vcm_profile *profile;
 	struct camx_actuator_i2c_info info;
 	u32 power[ARRAY_SIZE(camx_actuator_power)];
@@ -144,6 +337,9 @@ static int camx_actuator_init(struct camss_camx_actuator *actuator,
 			actuator->state = CAMX_ACTUATOR_CONFIGURED;
 	}
 	return ret;
+#else
+	return -ENODEV;
+#endif
 }
 
 static int camx_actuator_parse_move(const struct guacamole_vcm_profile *profile,
@@ -154,6 +350,7 @@ static int camx_actuator_parse_move(const struct guacamole_vcm_profile *profile,
 	u16 delay;
 	int ret;
 
+	*move = (struct camx_actuator_move) {};
 	if (cmd->length != 4 * sizeof(u32) && cmd->length != sizeof(settings))
 		return -EINVAL;
 	ret = camx_actuator_read_cmd(mem, cmd, CAMX_CMD_BUF_I2C, cmd->length, settings);
@@ -192,7 +389,21 @@ static int camx_actuator_parse_move(const struct guacamole_vcm_profile *profile,
 static int camx_actuator_move(struct camss_camx_actuator *actuator,
 			      const struct camx_actuator_move *move)
 {
-	int ret;
+	int ret = 0;
+
+#if IS_BUILTIN(CONFIG_VIDEO_RAPHAEL_VCM)
+	if (actuator->dynamic) {
+		for (unsigned int i = 0; i < move->num_ops; i++) {
+			ret = raphael_vcm_write(actuator->sd, move->ops[i].reg,
+						move->ops[i].val, move->ops[i].word);
+			if (ret)
+				return ret;
+		}
+		if (move->delay_us)
+			fsleep(move->delay_us);
+		return 0;
+	}
+#endif
 
 	ret = v4l2_ctrl_s_ctrl(actuator->focus, move->position);
 	if (!ret && move->delay_us)
@@ -316,14 +527,15 @@ static int camx_actuator_config(struct camss_camx_actuator *actuator,
 	    pkt.num_io_configs || pkt.num_patches)
 		return -EINVAL;
 	if (pkt.op_code == CAMX_ACTUATOR_NOP) {
-		if (!actuator->profile)
+		if (!camx_actuator_is_ready(actuator))
 			return -EPIPE;
 		if (!pkt.request_id)
 			return -EINVAL;
 		if (!pkt.num_cmd_buf)
 			return camx_actuator_notify(actuator, pkt.request_id);
 	}
-	if ((pkt.num_cmd_buf != 1 && pkt.num_cmd_buf != ARRAY_SIZE(cmd)) ||
+	if (!pkt.num_cmd_buf || pkt.num_cmd_buf > ARRAY_SIZE(cmd) ||
+	    (!actuator->dynamic && pkt.num_cmd_buf != 1 && pkt.num_cmd_buf != ARRAY_SIZE(cmd)) ||
 	    !IS_ALIGNED(pkt.cmd_buf_offset, sizeof(u32)))
 		return -EINVAL;
 
@@ -335,12 +547,22 @@ static int camx_actuator_config(struct camss_camx_actuator *actuator,
 	ret = camss_camx_read(mem, handle, offset, pkt.size - cmd_offset, bytes, cmd);
 	if (ret)
 		return ret;
+
+#if IS_BUILTIN(CONFIG_VIDEO_RAPHAEL_VCM)
+	if (actuator->dynamic &&
+	    (pkt.num_cmd_buf > 1 || (!actuator->configured && pkt.op_code == CAMX_ACTUATOR_INIT))) {
+		if (pkt.op_code != CAMX_ACTUATOR_INIT || pkt.request_id)
+			return -EINVAL;
+		return camx_actuator_init_dynamic(actuator, mem, cmd, pkt.num_cmd_buf);
+	}
+#endif
+
 	if (pkt.num_cmd_buf == ARRAY_SIZE(cmd)) {
 		if (pkt.op_code != CAMX_ACTUATOR_INIT || pkt.request_id)
 			return -EINVAL;
 		return camx_actuator_init(actuator, mem, cmd);
 	}
-	if (!actuator->profile)
+	if (!camx_actuator_is_ready(actuator))
 		return -EPIPE;
 	if (pkt.op_code == CAMX_ACTUATOR_NOP) {
 		if (cmd[0].length)
@@ -350,7 +572,13 @@ static int camx_actuator_config(struct camss_camx_actuator *actuator,
 	if (pkt.op_code != CAMX_ACTUATOR_INIT && pkt.op_code != CAMX_ACTUATOR_AUTO &&
 	    pkt.op_code != CAMX_ACTUATOR_MANUAL)
 		return -EINVAL;
-	ret = camx_actuator_parse_move(actuator->profile, mem, cmd, &move);
+
+#if IS_BUILTIN(CONFIG_VIDEO_RAPHAEL_VCM)
+	if (actuator->dynamic)
+		ret = camx_actuator_parse_dynamic_move(actuator, mem, cmd, &move);
+	else
+#endif
+		ret = camx_actuator_parse_move(actuator->profile, mem, cmd, &move);
 	if (ret)
 		return ret;
 	if (pkt.op_code == CAMX_ACTUATOR_MANUAL) {
@@ -403,16 +631,24 @@ static int camx_actuator_acquire(struct camss_camx_actuator *actuator, struct ca
 
 static int camx_actuator_drop_lease(struct camss_camx_actuator *actuator)
 {
-	int ret;
+	int ret = 0;
 
 	if (!actuator->lease)
 		return 0;
 	camx_actuator_cancel(actuator->camx, actuator->lease->device, 0);
-	ret = guacamole_vcm_disable(actuator->sd);
+#if IS_BUILTIN(CONFIG_VIDEO_RAPHAEL_VCM)
+	if (actuator->dynamic)
+		ret = raphael_vcm_disable(actuator->sd);
+#endif
+#if IS_BUILTIN(CONFIG_VIDEO_GUACAMOLE_VCM)
+	if (!actuator->dynamic)
+		ret = guacamole_vcm_disable(actuator->sd);
+#endif
 	if (ret)
 		dev_warn(actuator->sd->dev, "failed to stop actuator: %pe\n", ERR_PTR(ret));
 	camss_camx_handle_drop(actuator->camx->owner, actuator->lease->device);
 	actuator->profile = NULL;
+	actuator->configured = false;
 	actuator->lease = NULL;
 	return ret;
 }
@@ -580,26 +816,47 @@ static void camx_actuator_free(struct video_device *video)
 
 int camss_camx_actuator_register(struct camss_camx *camx, struct v4l2_subdev *sd)
 {
-	enum guacamole_vcm_slot index = guacamole_vcm_slot(sd);
 	struct camss_camx_actuator *actuator;
 	struct v4l2_ctrl *focus;
 	struct video_device *video;
 	enum camx_sensor_slot slot;
+	u32 index;
+	bool dynamic = false;
 	int ret;
 
-	switch (index) {
-	case GUACAMOLE_VCM_MAIN:
-		slot = CAMX_MAIN_SLOT;
-		break;
-	case GUACAMOLE_VCM_TELEPHOTO:
-		slot = CAMX_TELEPHOTO_SLOT;
-		break;
-	case GUACAMOLE_VCM_ULTRAWIDE:
-		slot = CAMX_ULTRAWIDE_SLOT;
-		break;
-	default:
-		return -ENODEV;
+#if IS_BUILTIN(CONFIG_VIDEO_RAPHAEL_VCM)
+	int r_slot = raphael_vcm_slot(sd);
+
+	if (r_slot >= 0) {
+		slot = r_slot == 0 ? CAMX_MAIN_SLOT : CAMX_TELEPHOTO_SLOT;
+		index = (u32)r_slot;
+		dynamic = true;
 	}
+#endif
+
+	if (!dynamic) {
+#if IS_BUILTIN(CONFIG_VIDEO_GUACAMOLE_VCM)
+		enum guacamole_vcm_slot g_idx = guacamole_vcm_slot(sd);
+
+		switch (g_idx) {
+		case GUACAMOLE_VCM_MAIN:
+			slot = CAMX_MAIN_SLOT;
+			break;
+		case GUACAMOLE_VCM_TELEPHOTO:
+			slot = CAMX_TELEPHOTO_SLOT;
+			break;
+		case GUACAMOLE_VCM_ULTRAWIDE:
+			slot = CAMX_ULTRAWIDE_SLOT;
+			break;
+		default:
+			return -ENODEV;
+		}
+		index = g_idx;
+#else
+		return -ENODEV;
+#endif
+	}
+
 	focus = v4l2_ctrl_find(sd->ctrl_handler, V4L2_CID_FOCUS_ABSOLUTE);
 	if (!focus)
 		return -ENODEV;
@@ -621,6 +878,7 @@ int camss_camx_actuator_register(struct camss_camx *camx, struct v4l2_subdev *sd
 	actuator->focus = focus;
 	actuator->slot = slot;
 	actuator->index = index;
+	actuator->dynamic = dynamic;
 	INIT_LIST_HEAD(&actuator->requests);
 	strscpy(video->name, "cam-actuator");
 	video->dev_parent = sd->dev;

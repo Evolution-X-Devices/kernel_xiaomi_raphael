@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* CamX access to the OnePlus 7 and 7 Pro sensors. */
+/* CamX access to the OnePlus 7, 7 Pro, and Xiaomi raphael sensors. */
 
 #include <linux/compat.h>
 #include <linux/delay.h>
@@ -16,6 +16,7 @@
 #include <media/i2c/imx471.h>
 #include <media/i2c/imx481.h>
 #include <media/i2c/imx586.h>
+#include <media/i2c/raphael-camx-sensor.h>
 #include <media/i2c/s5k3m5.h>
 #include <media/v4l2-ctrls.h>
 
@@ -199,6 +200,68 @@ static int camx_main_vendor(struct v4l2_subdev *sd,
 #endif
 
 static const struct camx_sensor_type camx_sensor_types[] = {
+#if IS_BUILTIN(CONFIG_VIDEO_RAPHAEL_CAMX_SENSOR)
+	{
+		.slot = CAMX_MAIN_SLOT,
+		.compatible = "xiaomi,raphael-imx586",
+		.acquire = raphael_camx_acquire,
+		.release = raphael_camx_release,
+		.identify = raphael_camx_identify,
+		.configure_sequence = raphael_camx_configure,
+		.mode_ready = raphael_camx_mode_ready,
+		.apply = raphael_camx_apply,
+		.set_stream = raphael_camx_set_stream,
+		.yaw = 180,
+		.max_writes = RAPHAEL_CAMX_MAX_WRITES,
+		.phy = 0,
+		.data_type = 2,
+	},
+	{
+		.slot = CAMX_TELEPHOTO_SLOT,
+		.compatible = "xiaomi,raphael-s5k3m5",
+		.acquire = raphael_camx_acquire,
+		.release = raphael_camx_release,
+		.identify = raphael_camx_identify,
+		.configure_sequence = raphael_camx_configure,
+		.mode_ready = raphael_camx_mode_ready,
+		.apply = raphael_camx_apply,
+		.set_stream = raphael_camx_set_stream,
+		.yaw = 180,
+		.max_writes = RAPHAEL_CAMX_MAX_WRITES,
+		.phy = 2,
+		.data_type = 2,
+	},
+	{
+		.slot = CAMX_FRONT_SLOT,
+		.compatible = "xiaomi,raphael-s5k3t2",
+		.acquire = raphael_camx_acquire,
+		.release = raphael_camx_release,
+		.identify = raphael_camx_identify,
+		.configure_sequence = raphael_camx_configure,
+		.mode_ready = raphael_camx_mode_ready,
+		.apply = raphael_camx_apply,
+		.set_stream = raphael_camx_set_stream,
+		.yaw = 0,
+		.max_writes = RAPHAEL_CAMX_MAX_WRITES,
+		.phy = 1,
+		.data_type = 2,
+	},
+	{
+		.slot = CAMX_ULTRAWIDE_SLOT,
+		.compatible = "xiaomi,raphael-s5k3l6",
+		.acquire = raphael_camx_acquire,
+		.release = raphael_camx_release,
+		.identify = raphael_camx_identify,
+		.configure_sequence = raphael_camx_configure,
+		.mode_ready = raphael_camx_mode_ready,
+		.apply = raphael_camx_apply,
+		.set_stream = raphael_camx_set_stream,
+		.yaw = 180,
+		.max_writes = RAPHAEL_CAMX_MAX_WRITES,
+		.phy = 3,
+		.data_type = 2,
+	},
+#endif
 #if IS_BUILTIN(CONFIG_VIDEO_GC5035)
 	{
 		.slot = CAMX_DEPTH_SLOT,
@@ -311,6 +374,8 @@ static bool camx_valid_vendor(const struct camss_camx_sensor *sensor,
 	const struct camx_sensor_type *type = sensor->type;
 	unsigned int i;
 
+	if (!type->verify_vendor && of_machine_is_compatible("xiaomi,raphael"))
+		return true;
 	if (probe->vendor_addr != sensor->eeprom_addr << 1)
 		return false;
 	if (!type->verify_vendor)

@@ -1883,6 +1883,15 @@ config VIDEO_MAX96717
 	  To compile this driver as a module, choose M here: the
 	  module will be called max96717.
 
+
+config VIDEO_RAPHAEL_CAMX_SENSOR
+	bool "Xiaomi raphael CamX sequence-driven camera sensors"
+	depends on I2C && VIDEO_DEV && VIDEO_QCOM_CAMSS_CAMX
+	select V4L2_CCI_I2C
+	select VIDEO_V4L2_SUBDEV_API
+	help
+	  Sequence-driven V4L2 subdev for Xiaomi raphael IMX586, S5K3M5, S5K3T2, and S5K3L6.
+
 endmenu
 
 endif # VIDEO_DEV

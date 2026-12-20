@@ -39,6 +39,7 @@
 /* The rear sensors share one physical flash pair. */
 static const s8 rear_flash_slots[CAMX_SENSOR_SLOTS] = { 7, 8, -1, 9 };
 static const s8 op7_flash_slots[CAMX_SENSOR_SLOTS] = { 0, 1, -1, -1 };
+static const s8 raphael_flash_slots[CAMX_SENSOR_SLOTS] = { 0, 1, -1, 2 };
 
 enum camx_flash_operation {
 	CAMX_FLASH_NOP,
@@ -128,15 +129,22 @@ int camss_camx_flash_prepare(struct camss *camss)
 	unsigned int i;
 	int ret;
 
-	if (!oneplus_sm8150_machine() || !device_property_present(dev, "leds"))
+	bool is_raphael = of_machine_is_compatible("xiaomi,raphael");
+
+	if ((!oneplus_sm8150_machine() && !is_raphael) ||
+	    !device_property_present(dev, "leds"))
 		return 0;
 
 	flash = devm_kzalloc(dev, sizeof(*flash), GFP_KERNEL);
 	if (!flash)
 		return -ENOMEM;
 
-	flash->slot_ids = oneplus_op7_machine() ?
-			  op7_flash_slots : rear_flash_slots;
+	if (is_raphael)
+		flash->slot_ids = raphael_flash_slots;
+	else if (oneplus_op7_machine())
+		flash->slot_ids = op7_flash_slots;
+	else
+		flash->slot_ids = rear_flash_slots;
 
 	for (i = 0; i < ARRAY_SIZE(flash->pair.leds); i++) {
 		led = devm_of_led_get(dev, i);

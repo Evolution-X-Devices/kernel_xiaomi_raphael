@@ -14,6 +14,7 @@
 #include <linux/xarray.h>
 
 #include <media/i2c/guacamole-vcm.h>
+#include <media/i2c/raphael-vcm.h>
 #include <media/i2c/lc898124ep3.h>
 #include <media/v4l2-event.h>
 #include <media/v4l2-fh.h>
@@ -1314,12 +1315,14 @@ static void camx_lens_notify(struct v4l2_subdev *sd, unsigned int event, void *a
 
 	switch (event) {
 	case GUACAMOLE_VCM_REGISTERED:
+	case RAPHAEL_VCM_REGISTERED:
 		ret = camss_camx_actuator_register(camss->camx, sd);
 		break;
 	case LC898124EP3_REGISTERED:
 		ret = camss_camx_ois_register(camss->camx, sd);
 		break;
 	case GUACAMOLE_VCM_UNREGISTERED:
+	case RAPHAEL_VCM_UNREGISTERED:
 		camss_camx_actuator_unregister(camss->camx, sd);
 		return;
 	case LC898124EP3_UNREGISTERED:

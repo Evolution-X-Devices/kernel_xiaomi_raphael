@@ -496,15 +496,13 @@ static int raphael_sensor_probe(struct i2c_client *client)
 
 	ret = raphael_parse_endpoint(sensor);
 	if (ret)
-		return dev_err_probe(dev, ret, "invalid camera endpoint
-");
+		return dev_err_probe(dev, ret, "invalid camera endpoint\n");
 	ret = v4l2_fwnode_device_parse(dev, &props);
 	if (ret)
 		return ret;
 	ret = raphael_get_resources(sensor);
 	if (ret)
-		return dev_err_probe(dev, ret, "failed to acquire sensor resources
-");
+		return dev_err_probe(dev, ret, "failed to acquire sensor resources\n");
 
 	v4l2_ctrl_handler_init(&sensor->controls, 4);
 	v4l2_ctrl_new_fwnode_properties(&sensor->controls, NULL, &props);

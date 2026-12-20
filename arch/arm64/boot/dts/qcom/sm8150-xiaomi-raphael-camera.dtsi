@@ -4,7 +4,8 @@
  *  - CAMSS + Titan ICP / FD / JPEG / LRME blocks & SMMU IOVA pools
  *  - Dual-LED rear flash binding for CamX (slots 0, 1, 2)
  *  - CCI0 & CCI1 (i2c0 only; cci1_i2c1 deleted to avoid gpio33/34 collision)
- *  - MCLK0..3, VAF, VIO, VDIG & RESET rails
+ *  - 4x camera sensors: IMX586 (csiphy0), S5K3T2 (csiphy1),
+ *    S5K3M5 (csiphy2), S5K3L6 (csiphy3)
  */
 
 #include <dt-bindings/clock/qcom,sm8150-camcc.h>
@@ -152,6 +153,44 @@
 	vdda-0p9-supply = <&vdda_csi_0_0p9>;
 	vdda-1p2-supply = <&vreg_l3c_1p2>;
 	status = "okay";
+
+	ports {
+		port@0 {
+			csiphy0_ep: endpoint {
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+				remote-endpoint = <&raphael_imx586_ep>;
+			};
+		};
+
+		port@1 {
+			csiphy1_ep: endpoint {
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+				remote-endpoint = <&raphael_s5k3t2_ep>;
+			};
+		};
+
+		port@2 {
+			csiphy2_ep: endpoint {
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+				remote-endpoint = <&raphael_s5k3m5_ep>;
+			};
+		};
+
+		port@3 {
+			csiphy3_ep: endpoint {
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+				remote-endpoint = <&raphael_s5k3l6_ep>;
+			};
+		};
+	};
 };
 
 &cci0 {
@@ -160,10 +199,107 @@
 
 &cci0_i2c0 {
 	clock-frequency = <400000>;
+
+	camera@1a {
+		compatible = "xiaomi,raphael-imx586";
+		reg = <0x1a>;
+
+		clocks = <&camcc CAM_CC_MCLK0_CLK>;
+		assigned-clocks = <&camcc CAM_CC_MCLK0_CLK>;
+		assigned-clock-rates = <19200000>;
+		power-domains = <&camcc TITAN_TOP_GDSC>;
+
+		vio-supply = <&cam_vio_1p8>;
+		vana-supply = <&vreg_bob>;
+		vdig-supply = <&cam_wide_vdig>;
+		vcustom1-supply = <&vreg_s5a_2p0>;
+		vcustom2-supply = <&vreg_l17a_3p0>;
+
+		reset-gpios = <&tlmm 28 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&cam_mclk0_default>, <&cam_wide_rst>;
+		pinctrl-names = "default";
+
+		orientation = <1>;
+		rotation = <90>;
+
+		port {
+			raphael_imx586_ep: endpoint {
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				clock-lanes = <0>;
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <842400000>;
+				remote-endpoint = <&csiphy0_ep>;
+			};
+		};
+	};
+
+	camera@2d {
+		compatible = "xiaomi,raphael-s5k3t2";
+		reg = <0x2d>;
+
+		clocks = <&camcc CAM_CC_MCLK2_CLK>;
+		assigned-clocks = <&camcc CAM_CC_MCLK2_CLK>;
+		assigned-clock-rates = <19200000>;
+		power-domains = <&camcc TITAN_TOP_GDSC>;
+
+		vio-supply = <&cam_vio_1p8>;
+		vana-supply = <&vreg_bob>;
+		vdig-supply = <&cam_front_vdig>;
+		vcustom1-supply = <&vreg_l17a_3p0>;
+
+		reset-gpios = <&tlmm 12 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&cam_mclk2_default>, <&cam_front_rst>;
+		pinctrl-names = "default";
+
+		orientation = <0>;
+		rotation = <270>;
+
+		port {
+			raphael_s5k3t2_ep: endpoint {
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				clock-lanes = <0>;
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <680000000>;
+				remote-endpoint = <&csiphy1_ep>;
+			};
+		};
+	};
 };
 
 &cci0_i2c1 {
 	clock-frequency = <400000>;
+
+	camera@10 {
+		compatible = "xiaomi,raphael-s5k3m5";
+		reg = <0x10>;
+
+		clocks = <&camcc CAM_CC_MCLK1_CLK>;
+		assigned-clocks = <&camcc CAM_CC_MCLK1_CLK>;
+		assigned-clock-rates = <19200000>;
+		power-domains = <&camcc TITAN_TOP_GDSC>;
+
+		vio-supply = <&cam_vio_1p8>;
+		vana-supply = <&vreg_bob>;
+		vdig-supply = <&cam_tele_vdig>;
+		vcustom1-supply = <&vreg_l17a_3p0>;
+
+		reset-gpios = <&tlmm 30 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&cam_mclk1_default>, <&cam_tele_rst>;
+		pinctrl-names = "default";
+
+		orientation = <1>;
+		rotation = <90>;
+
+		port {
+			raphael_s5k3m5_ep: endpoint {
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				clock-lanes = <0>;
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <723200000>;
+				remote-endpoint = <&csiphy2_ep>;
+			};
+		};
+	};
 };
 
 /*
@@ -181,6 +317,38 @@
 
 &cci1_i2c0 {
 	clock-frequency = <400000>;
+
+	camera@2d {
+		compatible = "xiaomi,raphael-s5k3l6";
+		reg = <0x2d>;
+
+		clocks = <&camcc CAM_CC_MCLK3_CLK>;
+		assigned-clocks = <&camcc CAM_CC_MCLK3_CLK>;
+		assigned-clock-rates = <19200000>;
+		power-domains = <&camcc TITAN_TOP_GDSC>;
+
+		vio-supply = <&cam_vio_1p8>;
+		vana-supply = <&vreg_bob>;
+		vdig-supply = <&cam_ultra_vdig>;
+		vcustom1-supply = <&vreg_l17a_3p0>;
+
+		reset-gpios = <&tlmm 23 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&cam_mclk3_default>, <&cam_ultra_rst>;
+		pinctrl-names = "default";
+
+		orientation = <1>;
+		rotation = <90>;
+
+		port {
+			raphael_s5k3l6_ep: endpoint {
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				clock-lanes = <0>;
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <599040000>;
+				remote-endpoint = <&csiphy3_ep>;
+			};
+		};
+	};
 };
 
 &tlmm {

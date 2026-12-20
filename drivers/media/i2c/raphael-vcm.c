@@ -130,9 +130,10 @@ static const struct v4l2_ctrl_ops raphael_vcm_ctrl_ops = {
 	.s_ctrl = raphael_vcm_s_ctrl,
 };
 
-static void raphael_vcm_registered(struct v4l2_subdev *sd)
+static int raphael_vcm_registered(struct v4l2_subdev *sd)
 {
 	v4l2_subdev_notify(sd, RAPHAEL_VCM_REGISTERED, NULL);
+	return 0;
 }
 
 static void raphael_vcm_unregistered(struct v4l2_subdev *sd)

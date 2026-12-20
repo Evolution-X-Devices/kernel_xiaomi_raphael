@@ -376,8 +376,7 @@ int camss_camx_parse_sensor_config(struct cam_crm_memory *mem,
 		return ret;
 	if (pkt.size < sizeof(pkt) || pkt.num_io_configs || pkt.num_patches ||
 	    pkt.request_id > S64_MAX) {
-		pr_warn_ratelimited("camss: bad sensor packet %#x size %u outputs %u patches %u
-",
+		pr_warn_ratelimited("camss: bad sensor packet %#x size %u outputs %u patches %u\n",
 				    pkt.op_code, pkt.size, pkt.num_io_configs, pkt.num_patches);
 		return -EINVAL;
 	}
@@ -417,8 +416,7 @@ int camss_camx_parse_sensor_config(struct cam_crm_memory *mem,
 	if (out->operation < CAMX_SENSOR_CONFIG_UPDATE)
 		out->request_id = 0;
 	if (pkt.num_cmd_buf != 1) {
-		pr_warn_ratelimited("camss: sensor packet %#x has %u commands
-",
+		pr_warn_ratelimited("camss: sensor packet %#x has %u commands\n",
 				    pkt.op_code, pkt.num_cmd_buf);
 		return -EINVAL;
 	}

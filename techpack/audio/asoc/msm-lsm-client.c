@@ -2308,6 +2308,7 @@ static int msm_lsm_ioctl_compat(struct snd_pcm_substream *substream,
 		struct lsm_params_info_32 *p_info_32 = NULL;
 		struct lsm_params_info_v2_32 *p_info_v2_32 = NULL;
 		struct lsm_params_info_v2 p_info;
+		size_t v2_size = sizeof(struct lsm_params_info_v2_32);
 
 		if (!prtd->lsm_client->use_topology) {
 			dev_err(rtd->dev,
@@ -2340,9 +2341,19 @@ static int msm_lsm_ioctl_compat(struct snd_pcm_substream *substream,
 			goto done;
 		}
 
+		/*
+		 * Sound trigger HALs built for 4.14 don't know about model_id,
+		 * the last member of lsm_params_info_v2, and send entries that
+		 * end before it.
+		 */
+		if (cmd == SNDRV_LSM_SET_MODULE_PARAMS_V2_32 &&
+		    p_data.data_size == p_data.num_params *
+				offsetof(struct lsm_params_info_v2_32, model_id))
+			v2_size = offsetof(struct lsm_params_info_v2_32, model_id);
+
 		expected_size = (cmd == SNDRV_LSM_SET_MODULE_PARAMS_32) ?
 					p_data.num_params * sizeof(struct lsm_params_info_32) :
-					p_data.num_params * sizeof(struct lsm_params_info_v2_32);
+					p_data.num_params * v2_size;
 
 		if (p_data.data_size != expected_size) {
 			dev_err(rtd->dev,
@@ -2399,13 +2410,15 @@ static int msm_lsm_ioctl_compat(struct snd_pcm_substream *substream,
 				/* set sound model id to 0 for backward compatibility */
 				p_info.model_id = 0;
 
-				if (LSM_REG_MULTI_SND_MODEL == p_info_v2_32->param_type ||
-				    LSM_DEREG_MULTI_SND_MODEL == p_info_v2_32->param_type ||
-				    LSM_MULTI_SND_MODEL_CONFIDENCE_LEVELS ==
-								p_info_v2_32->param_type)
+				if (v2_size == sizeof(*p_info_v2_32) &&
+				    (LSM_REG_MULTI_SND_MODEL == p_info_v2_32->param_type ||
+				     LSM_DEREG_MULTI_SND_MODEL == p_info_v2_32->param_type ||
+				     LSM_MULTI_SND_MODEL_CONFIDENCE_LEVELS ==
+								p_info_v2_32->param_type))
 					p_info.model_id = p_info_v2_32->model_id;
 
-				p_info_v2_32++;
+				p_info_v2_32 = (struct lsm_params_info_v2_32 *)
+						((u8 *)p_info_v2_32 + v2_size);
 			}
 
 			err = msm_lsm_process_params(substream, &p_info);

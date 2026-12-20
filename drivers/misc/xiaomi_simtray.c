@@ -47,7 +47,6 @@ static int simtray_probe(struct platform_device *pdev)
 	if (!data)
 		return -ENOMEM;
 
-	/* Matches both status-gpios and 4.14's status-gpio property */
 	data->status_gpiod = devm_gpiod_get(dev, "status", GPIOD_IN);
 	if (IS_ERR(data->status_gpiod))
 		return dev_err_probe(dev, PTR_ERR(data->status_gpiod),

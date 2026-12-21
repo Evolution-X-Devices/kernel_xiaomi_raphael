@@ -430,7 +430,7 @@ int camss_icp_hfi_probe(struct camss_icp_hfi *hfi, struct device *dev,
 {
 	u64 end = ICP_HFI_DMA_END_V2;
 
-	if (IS_ENABLED(CONFIG_ARCH_QCOM) && oneplus_sm8150_machine()) {
+	if (IS_ENABLED(CONFIG_ARCH_QCOM) && sm8150_android_machine()) {
 		int rev = guacamole_sm8150_revision();
 
 		if (rev < 0)

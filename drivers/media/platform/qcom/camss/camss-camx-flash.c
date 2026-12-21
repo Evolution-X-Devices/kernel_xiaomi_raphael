@@ -130,7 +130,7 @@ int camss_camx_flash_prepare(struct camss *camss)
 
 	bool is_raphael = of_machine_is_compatible("xiaomi,raphael");
 
-	if ((!oneplus_sm8150_machine() && !is_raphael) ||
+	if ((!sm8150_android_machine() && !is_raphael) ||
 	    !device_property_present(dev, "leds"))
 		return 0;
 

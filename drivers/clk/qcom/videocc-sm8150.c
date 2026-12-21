@@ -247,7 +247,7 @@ MODULE_DEVICE_TABLE(of, video_cc_sm8150_match_table);
 
 static int video_cc_sm8150_probe(struct platform_device *pdev)
 {
-	bool defer_boot_off = oneplus_sm8150_machine();
+	bool defer_boot_off = sm8150_android_machine();
 	struct regmap *regmap;
 	int ret;
 

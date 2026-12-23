@@ -19,7 +19,11 @@
 #include <linux/io.h>
 #include <linux/iopoll.h>
 #include <linux/regulator/consumer.h>
+#ifdef CONFIG_MMM_NV12_ALIGN
+#include "../../video_kona/include/uapi/vidc_kona/media/msm_media_info_msmnile.h"
+#else
 #include <media/msm_media_info.h>
+#endif
 #include <linux/videodev2.h>
 #include <linux/ion.h>
 

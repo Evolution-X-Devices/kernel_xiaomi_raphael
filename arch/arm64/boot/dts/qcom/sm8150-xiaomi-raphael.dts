@@ -946,6 +946,7 @@
 	usb-role-switch;
 	role-switch-default-mode = "peripheral";
 	maximum-speed = "high-speed";
+	snps,usb2-lpm-disable;
 	snps,has-lpm-erratum;
 	snps,hird-threshold = /bits/ 8 <0x10>;
 	tx-fifo-resize;

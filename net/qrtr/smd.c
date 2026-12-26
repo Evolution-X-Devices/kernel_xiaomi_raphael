@@ -4,11 +4,16 @@
  * Copyright (c) 2013, The Linux Foundation. All rights reserved.
  */
 
+#include <linux/device.h>
 #include <linux/module.h>
+#include <linux/property.h>
 #include <linux/skbuff.h>
 #include <linux/rpmsg.h>
 
 #include "qrtr.h"
+
+/* Time for userspace to pick a message up before autosleep, as in 5.4. */
+#define QRTR_SMD_WAKEUP_MS	500
 
 struct qrtr_smd_dev {
 	struct qrtr_endpoint ep;
@@ -25,6 +30,9 @@ static int qcom_smd_qrtr_callback(struct rpmsg_device *rpdev,
 
 	if (!qdev)
 		return -EAGAIN;
+
+	/* Does nothing unless probe made the device a wakeup source. */
+	pm_wakeup_dev_event(&rpdev->dev, QRTR_SMD_WAKEUP_MS, true);
 
 	rc = qrtr_endpoint_post(&qdev->ep, data, len);
 	if (rc == -EINVAL) {
@@ -68,6 +76,12 @@ static int qcom_smd_qrtr_probe(struct rpmsg_device *rpdev)
 	qdev->channel = rpdev->ept;
 	qdev->dev = &rpdev->dev;
 	qdev->ep.xmit = qcom_smd_qrtr_send;
+
+	if (device_property_read_bool(&rpdev->dev, "wakeup-source")) {
+		rc = devm_device_init_wakeup(&rpdev->dev);
+		if (rc)
+			return rc;
+	}
 
 	rc = qrtr_endpoint_register(&qdev->ep, QRTR_EP_NID_AUTO);
 	if (rc)

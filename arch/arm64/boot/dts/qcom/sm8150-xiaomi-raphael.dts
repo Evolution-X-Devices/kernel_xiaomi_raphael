@@ -1520,6 +1520,8 @@
 		qrtr {
 			qcom,glink-channels = "IPCRTR";
 			qcom,intents = <2048 5>, <8192 3>, <17408 2>;
+			/* Calls and messages have to wake the phone. */
+			wakeup-source;
 		};
 	};
 };

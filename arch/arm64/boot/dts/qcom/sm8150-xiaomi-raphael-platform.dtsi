@@ -683,6 +683,10 @@
 };
 
 &spmi_bus {
+	/* The GIC cannot wake the SoC from its deepest sleep, the PDC can. */
+	/delete-property/ interrupts;
+	interrupts-extended = <&pdc 1 IRQ_TYPE_LEVEL_HIGH>;
+
 	pmic@2 {
 		pm8150b_bcl: battery-current-limit@1d00 {
 			compatible = "qcom,bcl-v5";

@@ -1700,9 +1700,25 @@ static int goodix_hw_suspend(struct goodix_ts_device *dev)
  */
 static int goodix_hw_resume(struct goodix_ts_device *dev)
 {
-	goodix_hw_reset(dev);
+	unsigned int len = dev->reg.version_len;
+	u8 version[256];
+	int retry, r = 0;
 
-	return 0;
+	for (retry = 0; retry < GOODIX_BUS_RETRY_TIMES; retry++) {
+		goodix_hw_reset(dev);
+
+		if (dev->ic_type != IC_TYPE_NORMANDY || !dev->reg.version_base ||
+		    !len)
+			return 0;
+
+		/* The version block only checks out once the firmware runs. */
+		r = goodix_i2c_read(dev, dev->reg.version_base, version, len);
+		if (r >= 0 && !checksum_u8(version, len))
+			return 0;
+	}
+
+	ts_err("controller did not come up after reset, r:%d", r);
+	return r < 0 ? r : -EINVAL;
 }
 
 static int goodix_esd_check(struct goodix_ts_device *dev)

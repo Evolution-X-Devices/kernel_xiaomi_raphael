@@ -46,7 +46,6 @@
 #include <linux/syscall_user_dispatch.h>
 
 #include <linux/compat.h>
-#include <linux/ksu_hook.h>
 #include <linux/syscalls.h>
 #include <linux/kprobes.h>
 #include <linux/user_namespace.h>
@@ -731,20 +730,13 @@ long __sys_setresuid(uid_t ruid, uid_t euid, uid_t suid)
 		return -EINVAL;
 
 	old = current_cred();
-#ifdef CONFIG_KSU
-	uid_t ksu_old_uid = old->uid.val;
-#endif
 
 	/* check for no-op */
 	if ((ruid == (uid_t) -1 || uid_eq(kruid, old->uid)) &&
 	    (euid == (uid_t) -1 || (uid_eq(keuid, old->euid) &&
 				    uid_eq(keuid, old->fsuid))) &&
-	    (suid == (uid_t)-1 || uid_eq(ksuid, old->suid))) {
-#ifdef CONFIG_KSU
-		ksu_handle_setresuid(ksu_old_uid, current_uid().val);
-#endif
+	    (suid == (uid_t) -1 || uid_eq(ksuid, old->suid)))
 		return 0;
-	}
 
 	ruid_new = ruid != (uid_t) -1        && !uid_eq(kruid, old->uid) &&
 		   !uid_eq(kruid, old->euid) && !uid_eq(kruid, old->suid);
@@ -783,12 +775,7 @@ long __sys_setresuid(uid_t ruid, uid_t euid, uid_t suid)
 		goto error;
 
 	flag_nproc_exceeded(new);
-	retval = commit_creds(new);
-#ifdef CONFIG_KSU
-	if (!retval)
-		ksu_handle_setresuid(ksu_old_uid, current_uid().val);
-#endif
-	return retval;
+	return commit_creds(new);
 
 error:
 	abort_creds(new);

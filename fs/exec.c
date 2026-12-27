@@ -55,7 +55,6 @@
 #include <linux/namei.h>
 #include <linux/mount.h>
 #include <linux/security.h>
-#include <linux/ksu_hook.h>
 #include <linux/syscalls.h>
 #include <linux/tsacct_kern.h>
 #include <linux/cn_proc.h>
@@ -1903,30 +1902,6 @@ static int do_execveat_common(int fd, struct filename *filename,
 {
 	struct linux_binprm bprm;
 	int retval;
-#ifdef CONFIG_KSU
-	struct filename *ksu_owned_fn = NULL;
-	struct ksu_sulog_pending_event *ksu_sulog = NULL;
-	int ksu_tmp_fd = -1;
-	bool ksu_is_su_exec = false;
-
-	if (!IS_ERR(filename)) {
-		bool is_compat_arg = false;
-#ifdef CONFIG_COMPAT
-		is_compat_arg = argv.is_compat;
-#endif
-		if (!is_compat_arg) {
-			const void __user *ksu_new_envp = NULL;
-
-			ksu_handle_execveat_pre(&fd, &filename, argv.ptr.native,
-						envp.ptr.native, &ksu_new_envp,
-						&flags, &ksu_owned_fn,
-						&ksu_tmp_fd, &ksu_is_su_exec,
-						&ksu_sulog);
-			if (unlikely(ksu_new_envp))
-				envp.ptr.native = ksu_new_envp;
-		}
-	}
-#endif
 
 	/*
 	 * Fast-fail the ENOENT case for $PATH walk failures, avoiding the
@@ -1937,7 +1912,7 @@ static int do_execveat_common(int fd, struct filename *filename,
 
 		retval = filename_lookup(AT_FDCWD, filename, 0, &path, NULL);
 		if (retval < 0)
-			goto out_ksu;
+			return retval;
 		/* This isn't a ToCToU because we'll do a full open later. */
 		path_put(&path);
 	}
@@ -1949,10 +1924,8 @@ static int do_execveat_common(int fd, struct filename *filename,
 	 * whether NPROC limit is still exceeded.
 	 */
 	if ((current->flags & PF_NPROC_EXCEEDED) &&
-	    is_rlimit_overlimit(current_ucounts(), UCOUNT_RLIMIT_NPROC, rlimit(RLIMIT_NPROC))) {
-		retval = -EAGAIN;
-		goto out_ksu;
-	}
+	    is_rlimit_overlimit(current_ucounts(), UCOUNT_RLIMIT_NPROC, rlimit(RLIMIT_NPROC)))
+		return -EAGAIN;
 
 	/* We're below the limit (still or again), so we don't want to make
 	 * further execve() calls fail. */
@@ -1960,7 +1933,7 @@ static int do_execveat_common(int fd, struct filename *filename,
 
 	retval = fill_bprm(&bprm, fd, filename, flags);
 	if (retval)
-		goto out_ksu;
+		return retval;
 
 	retval = count(argv, MAX_ARG_STRINGS);
 	if (retval < 0)
@@ -2008,11 +1981,6 @@ static int do_execveat_common(int fd, struct filename *filename,
 	retval = bprm_execve(&bprm);
 out_free:
 	free_bprm(&bprm);
-out_ksu:
-#ifdef CONFIG_KSU
-	ksu_handle_execveat_post(retval, ksu_owned_fn, ksu_tmp_fd,
-				 ksu_is_su_exec, ksu_sulog);
-#endif
 	return retval;
 }
 

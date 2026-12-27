@@ -32,6 +32,7 @@
 #include <linux/jiffies.h>
 #include <linux/oneplus/sm8150.h>
 #include <linux/suspend.h>
+#include <net/net_namespace.h>
 #include <net/sock.h>
 #include <net/inet_sock.h>
 
@@ -622,6 +623,9 @@ static int idletimer_tg_checkentry(const struct xt_tgchk_param *par)
 	struct idletimer_tg_info *info = par->targinfo;
 	int ret;
 
+	if (!net_eq(par->net, &init_net))
+		return -EOPNOTSUPP;
+
 	ret = idletimer_tg_helper(info);
 	if(ret < 0)
 		return -EINVAL;
@@ -653,6 +657,9 @@ static int idletimer_tg_checkentry_v1(const struct xt_tgchk_param *par)
 {
 	struct idletimer_tg_info_v1 *info = par->targinfo;
 	int ret;
+
+	if (!net_eq(par->net, &init_net))
+		return -EOPNOTSUPP;
 
 	ret = idletimer_tg_helper((struct idletimer_tg_info *)info);
 	if(ret < 0)

@@ -248,6 +248,9 @@ struct fuse_chan {
 	/* Allow FUSE-BPF lookup backing replies on this channel */
 	bool bpf_backing_allowed;
 
+	/** @conn_refused: INIT failed while the channel was still connected. */
+	bool conn_refused;
+
 	/* Use io_uring for communication */
 	unsigned int io_uring;
 
